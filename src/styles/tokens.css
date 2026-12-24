@@ -1,0 +1,108 @@
+/* Canonical Observer OS tokens — mirrored from Archive-Website src/styles/tokens.css. */
+@font-face {
+  font-family: "Fraunces Variable";
+  src: url("/fonts/fraunces-variable.woff2") format("woff2-variations");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Archivo Variable";
+  src: url("/fonts/archivo-variable.woff2") format("woff2-variations");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Departure Mono";
+  src: url("/fonts/DepartureMono-Regular.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+@layer tokens {
+  :root {
+    color-scheme: dark;
+
+    /* ink */
+    --ink-950: #050605;
+    --ink-900: #080a08;
+    --ink-850: #0b0d0b;
+    --ink-800: #0e110e;
+    --ink-700: #151915;
+    --ink-600: #1e231e;
+    --ink-500: #2a302a;
+
+    /* bone */
+    --bone-100: #e9e3d3;
+    --bone-300: #c9c1ae;
+    --bone-500: #948c7a;
+    --bone-700: #8a8270;
+
+    /* accents */
+    --sodium-500: #e3a34b;
+    --sodium-600: #c9873a;
+    --sodium-700: #8a5a1f;
+    --verdigris-500: #6f8f7c;
+    --rain-500: #7c8b92;
+    --blood-400: #d46a5e;
+
+    /* paper */
+    --paper-100: #e7dfc9;
+    --paper-200: #d9d0b8;
+    --paper-300: #c6bda4;
+    --paper-ink: #1a1b17;
+
+    /* web 1.0 relics */
+    --web-lime: #b7ff3c;
+    --web-cyan: #57e8e8;
+    --web-magenta: #ff5bd1;
+    --web-yellow: #ffe45c;
+    --web-cobalt: #5b7cff;
+    --web-red: #ff5a4e;
+
+    /* lines and surfaces */
+    --line: rgb(233 227 211 / 0.12);
+    --line-strong: rgb(233 227 211 / 0.24);
+    --line-faint: rgb(233 227 211 / 0.06);
+    --focus: var(--sodium-500);
+
+    /* type */
+    --font-display: "Fraunces Variable", "Iowan Old Style", Georgia, serif;
+    --font-ui: "Archivo Variable", "Helvetica Neue", Arial, sans-serif;
+    --font-data: "Departure Mono", "IBM Plex Mono", ui-monospace, monospace;
+
+    --text-xs: 0.75rem;
+    --text-sm: 0.875rem;
+    --text-base: 1.0625rem;
+    --text-md: 1.25rem;
+    --text-lg: 1.5rem;
+    --text-xl: 2rem;
+    --text-2xl: clamp(2.25rem, 4.6vw, 3.75rem);
+    --text-3xl: clamp(3.25rem, 8.2vw, 7.5rem);
+
+    /* layout */
+    --rail: 248px;
+    --content: 1480px;
+    --gutter: clamp(20px, 4vw, 56px);
+
+    /* rhythm */
+    --section-pad: clamp(72px, 9vw, 148px);
+    --block-gap: clamp(28px, 4vw, 56px);
+
+    /* shape */
+    --radius-1: 4px;
+    --radius-2: 6px;
+    --radius-3: 8px;
+
+    /* motion */
+    --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+    --dur-1: 120ms;
+    --dur-2: 180ms;
+    --dur-3: 280ms;
+    --dur-4: 420ms;
+  }
+}

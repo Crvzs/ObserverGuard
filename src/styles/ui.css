@@ -1,0 +1,242 @@
+/* Shared Observer OS primitives for extension pages. */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--ink-900);
+  color: var(--bone-100);
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+::selection {
+  background: var(--sodium-500);
+  color: var(--ink-950);
+}
+
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+.mono {
+  font-family: var(--font-data);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--bone-500);
+}
+
+.kicker {
+  font-family: var(--font-data);
+  font-size: 9.5px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--sodium-500);
+}
+
+.rainbow-rule {
+  height: 3px;
+  width: 100%;
+  background: linear-gradient(
+    90deg,
+    var(--web-lime) 0% 12.5%,
+    var(--web-yellow) 12.5% 25%,
+    var(--sodium-500) 25% 37.5%,
+    var(--blood-400) 37.5% 50%,
+    var(--web-magenta) 50% 62.5%,
+    var(--web-cobalt) 62.5% 75%,
+    var(--web-cyan) 75% 87.5%,
+    var(--verdigris-500) 87.5% 100%
+  );
+}
+
+.sr-only {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  padding: 0 !important;
+  margin: -1px !important;
+  overflow: hidden !important;
+  clip: rect(0, 0, 0, 0) !important;
+  white-space: nowrap !important;
+  border: 0 !important;
+}
+
+/* Toggle switch (adapted from the ObserverDL popup grammar). */
+.og-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.og-toggle input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.og-toggle-track {
+  position: relative;
+  width: 34px;
+  height: 18px;
+  flex: 0 0 auto;
+  border-radius: 10px;
+  background: var(--ink-800);
+  border: 1px solid rgb(233 227 211 / 0.22);
+  transition:
+    background var(--dur-1) var(--ease),
+    border-color var(--dur-1) var(--ease);
+}
+
+.og-toggle-track::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--bone-500);
+  transition:
+    transform var(--dur-1) var(--ease),
+    background var(--dur-1) var(--ease);
+}
+
+.og-toggle input:checked + .og-toggle-track {
+  background: rgb(227 163 75 / 0.24);
+  border-color: var(--sodium-500);
+}
+
+.og-toggle input:checked + .og-toggle-track::after {
+  transform: translateX(16px);
+  background: var(--sodium-500);
+}
+
+.og-toggle input:focus-visible + .og-toggle-track {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.og-toggle input:disabled + .og-toggle-track {
+  opacity: 0.45;
+}
+
+/* Checkbox */
+.og-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.og-check input {
+  accent-color: var(--sodium-500);
+  width: 15px;
+  height: 15px;
+  margin: 0;
+}
+
+/* Buttons */
+.og-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 6px 11px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-2);
+  background: transparent;
+  color: var(--bone-100);
+  font-family: var(--font-data);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  line-height: 1.2;
+  transition:
+    border-color var(--dur-1) var(--ease),
+    background var(--dur-1) var(--ease),
+    color var(--dur-1) var(--ease),
+    opacity var(--dur-1) var(--ease);
+}
+
+.og-btn:hover:not(:disabled) {
+  border-color: var(--bone-500);
+  background: rgb(233 227 211 / 0.04);
+}
+
+.og-btn:active:not(:disabled) {
+  background: rgb(233 227 211 / 0.08);
+}
+
+.og-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.og-btn--primary {
+  border-color: var(--sodium-500);
+  background: var(--sodium-500);
+  color: var(--ink-950);
+  font-weight: 600;
+}
+
+.og-btn--primary:hover:not(:disabled) {
+  border-color: var(--sodium-500);
+  background: var(--sodium-500);
+  filter: brightness(1.07);
+}
+
+.og-btn--danger {
+  border-color: rgb(212 106 94 / 0.5);
+  color: var(--blood-400);
+}
+
+.og-btn--danger:hover:not(:disabled) {
+  border-color: var(--blood-400);
+  background: rgb(212 106 94 / 0.08);
+}
+
+.og-btn--small {
+  min-height: 24px;
+  padding: 4px 8px;
+  font-size: 9px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
