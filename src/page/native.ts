@@ -1,35 +1,26 @@
 /**
- * MAIN-world helpers that keep page-script patches indistinguishable from the
- * browser's own functions.
+ * MAIN-world helpers for installing clean, low-footprint page-script hooks.
  *
  * Every patch is a plain non-constructable object-method function rather than a
  * `Proxy`. Concise object methods natively have no `.prototype`, preserve
- * `.name`, reject `new fn()`, and match native `Object.setPrototypeOf` /
- * `Reflect.setPrototypeOf` cyclic-prototype behaviour without triggering
- * `Proxy` recursion/prototype detectors. `Function.prototype.toString` is
- * masked with a plain method backed by a WeakMap so patched functions still
- * print `function name() { [native code] }`. Caught exceptions have their
+ * `.name` and `.length`, reject `new fn()`, and match native
+ * `Object.setPrototypeOf` / `Reflect.setPrototypeOf` cyclic-prototype
+ * behaviour without triggering `Proxy` detectors. Caught exceptions have their
  * stacks trimmed at the wrapper boundary so `chrome-extension://` URLs never
  * leak into `Error.stack`. Nothing is written to `window`.
  *
- * Each MAIN-world entry bundles its own copy of this module; the toString
- * masks chain safely because each one defers to the previous for functions it
- * does not own.
+ * `Function.prototype.toString` is deliberately left untouched (100% native):
+ * globally hijacking `Function.prototype.toString` trips modern stealth and
+ * headless detectors (`hasToStringProxy`) across every site—creating a much
+ * louder fingerprint than it hides.
  */
 
 // Captured at document_start, before any page script can tamper with them.
 const reflectApply = Reflect.apply;
-const nativeToString = Function.prototype.toString;
-const weakGet = WeakMap.prototype.get;
-const weakSet = WeakMap.prototype.set;
-const weakHas = WeakMap.prototype.has;
 const defineProperty = Object.defineProperty;
 const getOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
 const TypeErrorCtor = TypeError;
 const captureStackTrace = typeof Error.captureStackTrace === 'function' ? Error.captureStackTrace : null;
-
-/** Fake source text for each function this bundle patched. */
-const disguised = new WeakMap<object, string>();
 
 /**
  * Private probe used to recognise an Observer Guard patch without leaving a
@@ -37,10 +28,6 @@ const disguised = new WeakMap<object, string>();
  * as both `this` and the first argument.
  */
 const PROBE = 'og-probe:3f9c1e7a5b2d48c6a0e4f1b9d7c35a82';
-
-function disguise(fn: object, source: string): void {
-  reflectApply(weakSet, disguised, [fn, source]);
-}
 
 type AnyFn = (...args: never[]) => unknown;
 
@@ -58,50 +45,14 @@ function sanitizeError(error: unknown, boundary: AnyFn | undefined): void {
   }
 }
 
-let toStringMasked = false;
-
-function maskToString(): void {
-  if (toStringMasked) return;
-  toStringMasked = true;
-  const current = Function.prototype.toString;
-  let masked: AnyFn | undefined;
-  const holder = {
-    toString(this: unknown): string {
-      if (
-        (typeof this === 'function' || (typeof this === 'object' && this !== null)) &&
-        reflectApply(weakHas, disguised, [this])
-      ) {
-        return reflectApply(weakGet, disguised, [this]) as string;
-      }
-      try {
-        return reflectApply(current, this, []) as string;
-      } catch (error) {
-        sanitizeError(error, masked);
-        throw error;
-      }
-    },
-  };
-  masked = holder.toString as AnyFn;
-  disguise(masked, 'function toString() { [native code] }');
-  const descriptor = getOwnPropertyDescriptor(Function.prototype, 'toString');
-  defineProperty(Function.prototype, 'toString', {
-    value: masked,
-    writable: descriptor?.writable ?? true,
-    enumerable: descriptor?.enumerable ?? false,
-    configurable: descriptor?.configurable ?? true,
-  });
-}
-
 /**
  * Wraps a native function with a plain, non-constructable method that preserves
- * `name`, `length`, missing `prototype`, and native `Function.prototype.toString`.
+ * `name`, `length`, missing `prototype`, and clean error stack traces.
  */
 export function wrapNative<F extends AnyFn>(
   original: F,
   handler: (original: F, thisArg: unknown, args: Parameters<F>) => ReturnType<F>,
 ): F {
-  maskToString();
-  const source = reflectApply(nativeToString, original, []) as string;
   const fnName = original.name;
   let wrapper: AnyFn | undefined;
   const holder = {
@@ -126,7 +77,6 @@ export function wrapNative<F extends AnyFn>(
   } catch {
     // Keep default length if the runtime disallows redefining it.
   }
-  disguise(wrapper, source);
   return wrapper as F;
 }
 
@@ -140,7 +90,7 @@ export function isGuarded(fn: unknown): boolean {
   }
 }
 
-/** Replaces `target[key]` with a native-looking wrapper, keeping the descriptor flags. */
+/** Replaces `target[key]` with a clean non-Proxy wrapper, keeping descriptor flags. */
 export function patchMethod<T extends object, K extends keyof T>(
   target: T,
   key: K,
@@ -164,8 +114,7 @@ export function patchMethod<T extends object, K extends keyof T>(
 }
 
 /**
- * Defines a read-only accessor whose getter looks like a native WebIDL getter
- * (`function get name() { [native code] }`) without using a Proxy.
+ * Defines a read-only accessor without using a Proxy.
  *
  * When `isValidReceiver` is supplied, calling the getter on an invalid receiver
  * (such as `Navigator.prototype` or `{}`) throws `TypeError: Illegal invocation`,
@@ -177,7 +126,6 @@ export function defineNativeGetter(
   value: () => unknown,
   isValidReceiver?: (thisArg: unknown) => boolean,
 ): boolean {
-  maskToString();
   let getter: AnyFn | undefined;
   const holder = {
     get [key](): unknown {
@@ -197,7 +145,6 @@ export function defineNativeGetter(
   };
   getter = getOwnPropertyDescriptor(holder, key)?.get as AnyFn | undefined;
   if (!getter) return false;
-  disguise(getter, `function get ${key}() { [native code] }`);
   try {
     defineProperty(target, key, { get: getter, set: undefined, enumerable: true, configurable: true });
     return true;

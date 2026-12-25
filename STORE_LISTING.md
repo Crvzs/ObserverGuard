@@ -1,6 +1,6 @@
 # Chrome Web Store Listing Pack — Observer Guard
 
-This file is the submission source of truth for Observer Guard v0.1.1 (build `2026.12 / v0.1.1`). Copy the fields below into the Chrome Web Store Developer Dashboard, attach the assets listed at the end, and complete the pre-submission checklist before pressing **Submit for review**.
+This file is the submission source of truth for Observer Guard v0.1.2 (build `2026.12 / v0.1.2`). Copy the fields below into the Chrome Web Store Developer Dashboard, attach the assets listed at the end, and complete the pre-submission checklist before pressing **Submit for review**.
 
 Placeholders to replace before submission are marked `REPLACE_ME`.
 
@@ -13,8 +13,8 @@ Placeholders to replace before submission are marked `REPLACE_ME`.
 | Item name | `Observer Guard` |
 | Short name (manifest `short_name`) | `Observer` |
 | Summary / short description (max 132 characters) | `Blocks canvas fingerprints, strips tracking links, sends GPC and trims referrers. Local only, no telemetry.` (107 characters) |
-| Version | `0.1.1` |
-| Build stamp shown in UI | `2026.12 / v0.1.1` |
+| Version | `0.1.2` |
+| Build stamp shown in UI | `2026.12 / v0.1.2` |
 | Primary category | Privacy & Security |
 | Secondary category | Tools (optional) |
 | Language | English (United States) |
@@ -45,7 +45,7 @@ It is local only. No analytics, no telemetry, no remote code, no remote rule lis
 
 **What it does**
 
-- **01 / Canvas Guard** — Adds small, stable pixel noise to canvas readbacks (`getImageData`, `toDataURL`, `toBlob`, OffscreenCanvas and WebGL/WebGL2 `readPixels` for `UNSIGNED_BYTE` RGBA/RGB buffers) so a drawing cannot be turned into a tracking ID. Up to 10 pixels are nudged by 1–3 per RGB channel; alpha is never touched and pixels shown on screen are never changed.
+- **01 / Canvas Guard** — Adds small, stable pixel noise to canvas readbacks (`getImageData`, `toDataURL`, `toBlob`, OffscreenCanvas and WebGL/WebGL2 `readPixels` for `UNSIGNED_BYTE` RGBA/RGB buffers) so a drawing cannot be turned into a tracking ID. Up to 4 visible/edge pixels are nudged by ±1 per RGB channel; alpha is never touched and pixels shown on screen are never changed.
 - **02 / Clean Links** — Strips over 100 known tracking and campaign parameters from page URLs, links you click and SPA history entries, unwraps Google AMP viewer and cache links, and removes `ping` auditing attributes. Functional parameters such as IDs, search queries and pagination are left alone.
 - **03 / HTTPS Upgrade** — Upgrades top-level `http://` navigations to HTTPS and leaves local and private hosts alone (localhost, loopback, private ranges, `.local`, `.internal`, single-label hosts and more).
 - **04 / Dimmer** — An optional, off-by-default, click-through overlay for dimming bright pages at night. A comfort tool, not a privacy control.
@@ -83,7 +83,7 @@ Observer Guard does not request `tabs`, `webRequest`, `downloads`, `history`, `c
 
 **Observer OS**
 
-Observer Guard is part of Observer OS, a small family of tools built on the idea that your browser should be yours to look at — and yours to leave alone. v0.1.1 is free and open source (MIT code; bundled fonts under their own licenses). Build `2026.12 / v0.1.1`.
+Observer Guard is part of Observer OS, a small family of tools built on the idea that your browser should be yours to look at — and yours to leave alone. v0.1.2 is free and open source (MIT code; bundled fonts under their own licenses). Build `2026.12 / v0.1.2`.
 
 ---
 
@@ -284,11 +284,11 @@ Optional promotional assets:
 - [ ] Repository `https://github.com/Crvzs/ObserverGuard` is public and includes this code, `README.md`, `PRIVACY.md`, `STORE_LISTING.md`, `LICENSE` and `public/fonts/` license texts.
 - [ ] Support URL and Homepage URL resolve (`https://github.com/Crvzs/ObserverGuard/issues`, `https://crvzs.xyz`).
 - [ ] `npm run typecheck` is clean.
-- [ ] `npm test` passes (137 unit tests, 8 files).
-- [ ] `npm run test:e2e` passes (41 tests, 9 specs; rebuilds both bundles).
-- [ ] `npm run build` succeeds and `.output/chrome-mv3/manifest.json` shows: `manifest_version: 3`, `name: "Observer Guard"`, `short_name: "Observer"`, `version: "0.1.1"`, `permissions: ["storage","scripting","declarativeNetRequest","activeTab"]`, `optional_host_permissions: ["http://*/*","https://*/*"]`, no `host_permissions`, no `content_scripts`, `minimum_chrome_version: "120"`, `action.default_popup: "popup.html"`, `options_ui: {open_in_tab: true, page: "options.html"}`.
-- [ ] `npm run zip` produces `.output/observer-guard-0.1.1-chrome.zip` (about 235 KB) and the archive contains only bundled files (no source map, tests, docs or `.output-e2e`).
-- [ ] Upload the zip (not the folder); confirm the dashboard parses version `0.1.1` and lists the permissions above.
+- [ ] `npm test` passes (138 unit tests, 8 files).
+- [ ] `npm run test:e2e` passes (42 tests, 9 specs; rebuilds both bundles).
+- [ ] `npm run build` succeeds and `.output/chrome-mv3/manifest.json` shows: `manifest_version: 3`, `name: "Observer Guard"`, `short_name: "Observer"`, `version: "0.1.2"`, `permissions: ["storage","scripting","declarativeNetRequest","activeTab"]`, `optional_host_permissions: ["http://*/*","https://*/*"]`, no `host_permissions`, no `content_scripts`, `minimum_chrome_version: "120"`, `action.default_popup: "popup.html"`, `options_ui: {open_in_tab: true, page: "options.html"}`.
+- [ ] `npm run zip` produces `.output/observer-guard-0.1.2-chrome.zip` (about 235 KB) and the archive contains only bundled files (no source map, tests, docs or `.output-e2e`).
+- [ ] Upload the zip (not the folder); confirm the dashboard parses version `0.1.2` and lists the permissions above.
 - [ ] Fill every listing field from sections 1–6; summary is 107 characters (limit 132).
 - [ ] Upload store icon (128×128), at least one screenshot (1280×800), and optional promo tiles from section 9.
 - [ ] Paste reviewer notes from section 8.
@@ -299,9 +299,9 @@ Optional promotional assets:
 
 ## 11. Version notes / "What's new"
 
-Release v0.1.1 (build `2026.12 / v0.1.1`):
+Release v0.1.2 (build `2026.12 / v0.1.2`):
 
-- Hardened page-world wrappers to use plain non-constructable functions instead of `Proxy`, eliminating prototype/recursion/toString detector flags, sanitizing `Error.stack` to prevent `chrome-extension://` leaks, and covering cross-realm `Uint8Array` views in WebGL `readPixels`.
+- Hardened page-world wrappers to use plain non-constructable functions without touching `Function.prototype.toString`, sanitized `Error.stack` against `chrome-extension://` leaks, prevented premultiplied-alpha noise erasure on transparent 2D/WebGL canvases with subtler ±1 edge-preferred noise and reused scratch buffers, covered cross-realm `Uint8Array` views in WebGL `readPixels`, and added WebRTC IP-leak guidance to the Posture checklist.
 - Canvas Guard (2D + OffscreenCanvas + WebGL `readPixels` readback noise, deterministic per document).
 - Clean Links (105 tracking parameters + prefixes, ping removal, AMP unwrap, SPA history cleanup).
 - HTTPS Upgrade (top-level navigations, local/private exclusions).
@@ -316,6 +316,6 @@ Release v0.1.1 (build `2026.12 / v0.1.1`):
 ## 12. Post-publish follow-ups
 
 - Add the Chrome Web Store item URL to `README.md` (and optionally the Field Manual About copy; bump build stamp/version when changing the UI).
-- Tag the repository release `v0.1.1` and attach `.output/observer-guard-0.1.1-chrome.zip`.
+- Tag the repository release `v0.1.2` and attach `.output/observer-guard-0.1.2-chrome.zip`.
 - Watch the support issue tracker for permission or site-compatibility reports; allowlists are the first-line workaround.
-- Any future network feature or data collection would require updating `PRIVACY.md`, the dashboard privacy disclosures, and this file before shipping; v0.1.1 has none.
+- Any future network feature or data collection would require updating `PRIVACY.md`, the dashboard privacy disclosures, and this file before shipping; v0.1.2 has none.

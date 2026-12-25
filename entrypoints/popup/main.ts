@@ -44,6 +44,8 @@ interface PopupState {
 }
 
 let state: PopupState | null = null;
+let draggingRange = false;
+let pendingNotesRender = false;
 
 function comparableUrl(raw: string): string | null {
   try {
@@ -275,6 +277,19 @@ function renderModule(meta: ModuleMeta, s: PopupState): HTMLElement {
       range.setAttribute('aria-label', 'Dimmer strength in percent');
       const output = el('output', 'og-range-value', `${s.settings.modules.dimmer.level}%`);
       output.htmlFor = 'dimmer-level';
+      range.addEventListener('pointerdown', () => {
+        draggingRange = true;
+      });
+      const finishDrag = (): void => {
+        if (!draggingRange) return;
+        draggingRange = false;
+        if (pendingNotesRender) {
+          pendingNotesRender = false;
+          void refreshNotes().then(render);
+        }
+      };
+      range.addEventListener('pointerup', finishDrag);
+      range.addEventListener('pointercancel', finishDrag);
       range.addEventListener('input', () => {
         const value = Number(range.value);
         if (state) state.settings.modules.dimmer.level = value;
@@ -663,6 +678,10 @@ async function init(): Promise<void> {
   browser.storage.onChanged.addListener((changes, areaName) => {
     if (areaName !== 'session' || !state || state.tab.tabId === null) return;
     if (!Object.prototype.hasOwnProperty.call(changes, notesKey(state.tab.tabId))) return;
+    if (draggingRange) {
+      pendingNotesRender = true;
+      return;
+    }
     void refreshNotes().then(render);
   });
 

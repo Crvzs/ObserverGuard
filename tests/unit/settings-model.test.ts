@@ -29,6 +29,7 @@ describe('settings model', () => {
         thirdPartyCookies: false,
         adPrivacy: false,
         clearOnExit: false,
+        webrtc: false,
       },
     });
   });
@@ -78,6 +79,7 @@ describe('settings model', () => {
       thirdPartyCookies: false,
       adPrivacy: true,
       clearOnExit: false,
+      webrtc: false,
     });
     expect(normalized.schemaVersion).toBe(SETTINGS_SCHEMA_VERSION);
   });

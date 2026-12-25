@@ -3,6 +3,7 @@ import { isGuarded, patchMethod, reflectApply } from '../src/page/native';
 import {
   GL_UNSIGNED_BYTE,
   perturbImageData,
+  perturbImageDataTargets,
   perturbReadPixels,
 } from '../src/page/pixels';
 
@@ -67,6 +68,66 @@ function installCanvasGuard(): void {
   const nativeGetImageData = ctxProto?.getImageData;
   const nativePutImageData = ctxProto?.putImageData;
   const nativeDrawImage = ctxProto?.drawImage;
+  const nativeCompositeOp = ctxProto
+    ? Object.getOwnPropertyDescriptor(ctxProto, 'globalCompositeOperation')?.set
+    : undefined;
+
+  // Small LRU cache of CPU-backed scratch canvases keyed by `widthxheight` so
+  // pages alternating between multiple canvas sizes (e.g. text/emoji/paint)
+  // avoid reallocating Skia surfaces on every synchronous `toDataURL` call.
+  const MAX_SCRATCH_ENTRIES = 4;
+  interface ScratchEntry {
+    key: string;
+    canvas: HTMLCanvasElement;
+    ctx: CanvasRenderingContext2D;
+  }
+  const scratchCache: ScratchEntry[] = [];
+
+  const acquireScratch = (width: number, height: number): ScratchEntry | null => {
+    if (!nativeGetContext || !widthDescriptor?.set || !heightDescriptor?.set) return null;
+    const key = `${width}x${height}`;
+    for (let i = 0; i < scratchCache.length; i += 1) {
+      const entry = scratchCache[i]!;
+      if (entry.key === key) {
+        if (i !== scratchCache.length - 1) {
+          scratchCache.splice(i, 1);
+          scratchCache.push(entry);
+        }
+        return entry;
+      }
+    }
+    const canvas = reflectApply(createElement, document, ['canvas']) as HTMLCanvasElement;
+    reflectApply(widthDescriptor.set, canvas, [width]);
+    reflectApply(heightDescriptor.set, canvas, [height]);
+    const ctx = reflectApply(nativeGetContext, canvas, ['2d', { willReadFrequently: true }]) as
+      | CanvasRenderingContext2D
+      | null;
+    if (!ctx) return null;
+    if (nativeCompositeOp) reflectApply(nativeCompositeOp, ctx, ['copy']);
+    const entry: ScratchEntry = { key, canvas, ctx };
+    if (scratchCache.length >= MAX_SCRATCH_ENTRIES) scratchCache.shift();
+    scratchCache.push(entry);
+    return entry;
+  };
+
+  const evictScratch = (key: string): void => {
+    const index = scratchCache.findIndex((entry) => entry.key === key);
+    if (index >= 0) scratchCache.splice(index, 1);
+  };
+
+  const writeBackTargets = (
+    put: CanvasRenderingContext2D['putImageData'] | OffscreenCanvasRenderingContext2D['putImageData'],
+    ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
+    image: ImageData,
+    regionWidth: number,
+    targets: readonly number[],
+  ): void => {
+    for (const pixel of targets) {
+      const x = pixel % regionWidth;
+      const y = (pixel - x) / regionWidth;
+      reflectApply(put, ctx, [image, 0, 0, x, y, 1, 1]);
+    }
+  };
 
   const broadcast = (): void => {
     broadcastPending = false;
@@ -102,7 +163,7 @@ function installCanvasGuard(): void {
     true,
   );
 
-  const makeNoisedCopy = (canvas: HTMLCanvasElement): HTMLCanvasElement | null => {
+  const makeNoisedCopy = (canvas: HTMLCanvasElement, reuseScratch: boolean): HTMLCanvasElement | null => {
     if (!nativeGetContext || !nativeGetImageData || !nativePutImageData || !nativeDrawImage) return null;
     if (!widthDescriptor?.get || !widthDescriptor.set || !heightDescriptor?.get || !heightDescriptor.set) {
       return null;
@@ -111,23 +172,41 @@ function installCanvasGuard(): void {
     const height = reflectApply(heightDescriptor.get, canvas, []) as number;
     if (width <= 0 || height <= 0) return null;
 
-    const copy = reflectApply(createElement, document, ['canvas']) as HTMLCanvasElement;
-    reflectApply(widthDescriptor.set, copy, [width]);
-    reflectApply(heightDescriptor.set, copy, [height]);
-    const ctx = reflectApply(nativeGetContext, copy, ['2d', { willReadFrequently: true }]) as
-      | CanvasRenderingContext2D
-      | null;
-    if (!ctx) return null;
+    let copy: HTMLCanvasElement;
+    let ctx: CanvasRenderingContext2D | null;
+    let scratchKey: string | null = null;
+    if (reuseScratch) {
+      const acquired = acquireScratch(width, height);
+      if (!acquired) return null;
+      copy = acquired.canvas;
+      ctx = acquired.ctx;
+      scratchKey = acquired.key;
+    } else {
+      copy = reflectApply(createElement, document, ['canvas']) as HTMLCanvasElement;
+      reflectApply(widthDescriptor.set, copy, [width]);
+      reflectApply(heightDescriptor.set, copy, [height]);
+      ctx = reflectApply(nativeGetContext, copy, ['2d', { willReadFrequently: true }]) as
+        | CanvasRenderingContext2D
+        | null;
+      if (!ctx) return null;
+    }
 
-    reflectApply(nativeDrawImage, ctx, [canvas, 0, 0]);
-    const regionWidth = Math.min(width, COPY_REGION);
-    const regionHeight = Math.min(height, COPY_REGION);
-    // Reading a tainted copy throws SecurityError; the caller falls back to the
-    // original method so the page sees exactly the error it expects.
-    const image = reflectApply(nativeGetImageData, ctx, [0, 0, regionWidth, regionHeight]) as ImageData;
-    if (!perturbImageData(image, seed)) return null;
-    reflectApply(nativePutImageData, ctx, [image, 0, 0]);
-    return copy;
+    try {
+      reflectApply(nativeDrawImage, ctx, [canvas, 0, 0]);
+      const regionWidth = Math.min(width, COPY_REGION);
+      const regionHeight = Math.min(height, COPY_REGION);
+      // Reading a tainted copy throws SecurityError; the caller falls back to the
+      // original method so the page sees exactly the error it expects.
+      const image = reflectApply(nativeGetImageData, ctx, [0, 0, regionWidth, regionHeight]) as ImageData;
+      const targets = perturbImageDataTargets(image, seed);
+      if (targets.length === 0) return null;
+      writeBackTargets(nativePutImageData, ctx, image, regionWidth, targets);
+      return copy;
+    } catch (error) {
+      // Never reuse a scratch canvas that may have been tainted by a cross-origin draw.
+      if (scratchKey !== null) evictScratch(scratchKey);
+      throw error;
+    }
   };
 
   // 1. getImageData on 2D contexts.
@@ -147,7 +226,7 @@ function installCanvasGuard(): void {
   if (canvasProto) {
     patchMethod(canvasProto, 'toDataURL', (original, thisArg, args) => {
       try {
-        const copy = makeNoisedCopy(thisArg as HTMLCanvasElement);
+        const copy = makeNoisedCopy(thisArg as HTMLCanvasElement, true);
         if (copy) {
           const result = reflectApply(original, copy, args) as string;
           record();
@@ -163,7 +242,7 @@ function installCanvasGuard(): void {
       let target = thisArg;
       let noised = false;
       try {
-        const copy = makeNoisedCopy(thisArg as HTMLCanvasElement);
+        const copy = makeNoisedCopy(thisArg as HTMLCanvasElement, false);
         if (copy) {
           target = copy;
           noised = true;
@@ -210,8 +289,9 @@ function installCanvasGuard(): void {
               const regionWidth = Math.min(source.width, COPY_REGION);
               const regionHeight = Math.min(source.height, COPY_REGION);
               const image = reflectApply(nativeOffscreenGet, ctx, [0, 0, regionWidth, regionHeight]) as ImageData;
-              if (perturbImageData(image, seed)) {
-                reflectApply(nativeOffscreenPut, ctx, [image, 0, 0]);
+              const targets = perturbImageDataTargets(image, seed);
+              if (targets.length > 0) {
+                writeBackTargets(nativeOffscreenPut, ctx, image, regionWidth, targets);
                 const promise = reflectApply(original, copy, args) as Promise<Blob>;
                 record();
                 return promise;

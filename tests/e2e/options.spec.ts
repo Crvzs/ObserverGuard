@@ -95,12 +95,13 @@ test.describe('Options / Field Manual', () => {
       'thirdPartyCookies',
       'adPrivacy',
       'clearOnExit',
+      'webrtc',
     ]);
     for (const item of posture) {
       expect(item).toMatchObject({ done: false, state: 'Open', checked: false, steps: 2 });
       expect(item.settingsTarget).toMatch(/^chrome:\/\/settings\//);
     }
-    await expect(page.locator('.posture-progress')).toContainText('0 / 5 marked done');
+    await expect(page.locator('.posture-progress')).toContainText('0 / 6 marked done');
 
     // Module cards defaults.
     const modules = await page.evaluate(() =>
@@ -182,19 +183,19 @@ test.describe('Options / Field Manual', () => {
     // Field Notes and About copy.
     await expect(page.locator('.notes-example')).toContainText('12 canvas readbacks noised');
     expect(await page.locator('.notes-points li').count()).toBe(5);
-    await expect(page.locator('.limits-card h3')).toHaveText('Honest limits of v0.1.1');
+    await expect(page.locator('.limits-card h3')).toHaveText('Honest limits of v0.1.2');
     expect(await page.locator('.limits-card li').count()).toBe(6);
     const colophon = await page.evaluate(() =>
       Array.from(document.querySelectorAll('.colophon span')).map((span) => span.textContent),
     );
     expect(colophon[0]).toContain('Typefaces: Fraunces, Archivo and Departure Mono');
-    expect(colophon[1]).toBe('Observer Guard · Build 2026.12 / v0.1.1 · MIT');
+    expect(colophon[1]).toBe('Observer Guard · Build 2026.12 / v0.1.2 · MIT');
     const footerRow = await page.evaluate(() =>
       Array.from(document.querySelectorAll('.site-footer-row span')).map((span) => span.textContent),
     );
     expect(footerRow).toEqual([
-      'Local only · No telemetry · Build 2026.12 / v0.1.1',
-      'Observer Guard v0.1.1 · Observer OS / Crvzs',
+      'Local only · No telemetry · Build 2026.12 / v0.1.2',
+      'Observer Guard v0.1.2 · Observer OS / Crvzs',
     ]);
 
     // All three bundled fonts load locally; no network is needed for them.
@@ -228,7 +229,7 @@ test.describe('Options / Field Manual', () => {
     await expect(page.locator('[data-posture="httpsFirst"] .posture-state')).toHaveText(
       'Marked done',
     );
-    await expect(page.locator('.posture-progress')).toContainText('1 / 5 marked done');
+    await expect(page.locator('.posture-progress')).toContainText('1 / 6 marked done');
     await expect
       .poll(() => page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.focus ?? ''))
       .toBe('posture-httpsFirst');
@@ -237,13 +238,13 @@ test.describe('Options / Field Manual', () => {
     await expect
       .poll(async () => (await app.getSettings()).posture.adPrivacy)
       .toBe(true);
-    await expect(page.locator('.posture-progress')).toContainText('2 / 5 marked done');
+    await expect(page.locator('.posture-progress')).toContainText('2 / 6 marked done');
 
     await page.locator('[data-posture="httpsFirst"] input[type="checkbox"]').uncheck();
     await expect
       .poll(async () => (await app.getSettings()).posture.httpsFirst)
       .toBe(false);
-    await expect(page.locator('.posture-progress')).toContainText('1 / 5 marked done');
+    await expect(page.locator('.posture-progress')).toContainText('1 / 6 marked done');
     await expect(page.locator('[data-posture="httpsFirst"]')).not.toHaveClass(/is-done/);
 
     // --- Dimmer module + range --------------------------------------------
@@ -380,7 +381,7 @@ test.describe('Options / Field Manual', () => {
     });
     await expect(page.locator('#module-links-toggle')).not.toBeChecked();
     await expect(page.locator('[data-posture="clearOnExit"] input')).toBeChecked();
-    await expect(page.locator('.posture-progress')).toContainText('2 / 5 marked done');
+    await expect(page.locator('.posture-progress')).toContainText('2 / 6 marked done');
     await expect
       .poll(async () => (await app.getScripts()).map((script) => script.id))
       .not.toContain('og-links-main');
@@ -395,7 +396,7 @@ test.describe('Options / Field Manual', () => {
     await expect(page.locator('[data-posture="adPrivacy"] input')).toBeChecked();
     await expect(page.locator('[data-posture="clearOnExit"] input')).toBeChecked();
     await expect(page.locator('[data-posture="httpsFirst"] input')).not.toBeChecked();
-    await expect(page.locator('.posture-progress')).toContainText('2 / 5 marked done');
+    await expect(page.locator('.posture-progress')).toContainText('2 / 6 marked done');
     await expect
       .poll(async () => {
         const settings = await app.getSettings();
@@ -417,6 +418,7 @@ test.describe('Options / Field Manual', () => {
           thirdPartyCookies: false,
           adPrivacy: true,
           clearOnExit: true,
+          webrtc: false,
         },
         linksAllowlist: [],
       });

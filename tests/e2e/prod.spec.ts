@@ -29,7 +29,7 @@ test.describe('Production bundle (optional host permissions, ungranted)', () => 
       manifest_version: 3,
       name: 'Observer Guard',
       short_name: 'Observer',
-      version: '0.1.1',
+      version: '0.1.2',
       minimum_chrome_version: '120',
       homepage_url: 'https://crvzs.xyz',
       permissions: ['storage', 'scripting', 'declarativeNetRequest', 'activeTab'],
@@ -124,10 +124,10 @@ test.describe('Production bundle (optional host permissions, ungranted)', () => 
     await expect(page.locator('[data-permission-grant]')).toHaveText('Grant site access');
     await expect(page.locator('[data-permission-revoke]')).toHaveCount(0);
     await expect(page.locator('.colophon span').nth(1)).toHaveText(
-      'Observer Guard · Build 2026.12 / v0.1.1 · MIT',
+      'Observer Guard · Build 2026.12 / v0.1.2 · MIT',
     );
     await expect(page.locator('.site-footer-row')).toContainText(
-      'Local only · No telemetry · Build 2026.12 / v0.1.1',
+      'Local only · No telemetry · Build 2026.12 / v0.1.2',
     );
 
     expect(await app.sync()).toEqual({ ok: true, hasAccess: false });
@@ -185,7 +185,7 @@ test.describe('Production bundle (optional host permissions, ungranted)', () => 
       'Open a website to read Field Notes for that page.',
     );
     await expect(popup.locator('.og-footer')).toHaveText(
-      'LOCAL ONLY · NO TELEMETRY · BUILD 2026.12 / v0.1.1',
+      'LOCAL ONLY · NO TELEMETRY · BUILD 2026.12 / v0.1.2',
     );
   });
 

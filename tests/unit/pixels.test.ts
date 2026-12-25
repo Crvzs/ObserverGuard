@@ -4,6 +4,7 @@ import {
   GL_RGB,
   GL_RGBA,
   GL_UNSIGNED_BYTE,
+  MAX_PERTURBED_PIXELS,
   perturbImageData,
   perturbReadPixels,
 } from '../../src/page/pixels';
@@ -112,7 +113,7 @@ describe('perturbReadPixels', () => {
 
     const region = buffer.subarray(prefix, prefix + regionBytes);
     const stats = analyseRgbPixels(region, 4, 3, [255, 0, 0, 255]);
-    expect(stats.changedPixels).toBe(10);
+    expect(stats.changedPixels).toBe(MAX_PERTURBED_PIXELS);
     expect(stats.badDelta).toBe(0);
     expect(stats.badUntouched).toBe(0);
 
@@ -194,8 +195,40 @@ describe('perturbImageData', () => {
     expect(perturbImageData({ width: 8, height: 8, data }, 123)).toBe(true);
     const stats = analyseRgbPixels(data, 4, 3, [0, 255, 0, 255]);
     expect(stats.changedPixels).toBeGreaterThan(0);
-    expect(stats.changedPixels).toBeLessThanOrEqual(10);
+    expect(stats.changedPixels).toBeLessThanOrEqual(MAX_PERTURBED_PIXELS);
     expect(stats.badDelta).toBe(0);
     expect(stats.badUntouched).toBe(0);
+  });
+
+  it('prefers visible (alpha > 0) edge pixels so premultiplied alpha never erases noise', () => {
+    // 32x32 mostly transparent canvas with a small 6x6 opaque red square in the centre.
+    const width = 32;
+    const height = 32;
+    const data = new Uint8ClampedArray(width * height * 4);
+    for (let y = 13; y < 19; y += 1) {
+      for (let x = 13; x < 19; x += 1) {
+        data.set([200, 40, 40, 255], (y * width + x) * 4);
+      }
+    }
+    const before = data.slice();
+    expect(perturbImageData({ width, height, data }, 0xabcdef01)).toBe(true);
+
+    let changedVisible = 0;
+    let changedTransparent = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      const diff =
+        data[i] !== before[i] || data[i + 1] !== before[i + 1] || data[i + 2] !== before[i + 2];
+      expect(data[i + 3]).toBe(before[i + 3]);
+      if (!diff) continue;
+      if (before[i + 3] === 0) changedTransparent += 1;
+      else {
+        changedVisible += 1;
+        expect(Math.abs(data[i]! - before[i]!)).toBe(1);
+        expect(Math.abs(data[i + 1]! - before[i + 1]!)).toBe(1);
+        expect(Math.abs(data[i + 2]! - before[i + 2]!)).toBe(1);
+      }
+    }
+    expect(changedVisible).toBe(MAX_PERTURBED_PIXELS);
+    expect(changedTransparent).toBe(0);
   });
 });

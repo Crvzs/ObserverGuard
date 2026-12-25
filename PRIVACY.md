@@ -1,7 +1,7 @@
 # Privacy Policy — Observer Guard
 
 **Effective date:** 22 December 2026
-**Applies to:** Observer Guard for Chrome, version 0.1.1 (build 2026.12 / v0.1.1)
+**Applies to:** Observer Guard for Chrome, version 0.1.2 (build 2026.12 / v0.1.2)
 **Publisher:** Observer Guard is an independent, open-source project in the Observer OS family, maintained by Crvzs.
 
 > Publication note for the Chrome Web Store listing: host this policy at a public HTTPS URL before submitting. The recommended URL is `https://crvzs.xyz/observer-guard/privacy`. When the hosted copy and this file differ, the hosted copy is the policy users see.
@@ -104,7 +104,7 @@ Observer Guard is not directed to children under 13 (or the equivalent age in yo
 
 ## 10. Changes to this policy
 
-We may update this policy as the extension changes. The updated version will be posted in the project repository and at the public privacy URL, with a new effective date. If a change materially affects privacy (for example, if a future version ever added a network feature), it will be described clearly in the extension's release notes and store listing before that feature ships. This version (0.1.1) contains no network feature.
+We may update this policy as the extension changes. The updated version will be posted in the project repository and at the public privacy URL, with a new effective date. If a change materially affects privacy (for example, if a future version ever added a network feature), it will be described clearly in the extension's release notes and store listing before that feature ships. This version (0.1.2) contains no network feature.
 
 ## 11. Contact
 

@@ -155,6 +155,66 @@ test.describe('Canvas Guard', () => {
       .toBe(result.webgl2 ? 4 : 2);
   });
 
+  test('perturbs visible pixels on mostly-transparent WebGL toDataURL without premultiplied-alpha erasure', async ({
+    app,
+  }) => {
+    const renderSparseWebgl = async (page: Page) =>
+      page.evaluate(() => {
+        const canvas = document.createElement('canvas');
+        canvas.width = 128;
+        canvas.height = 128;
+        const gl = canvas.getContext('webgl', { alpha: true, preserveDrawingBuffer: true });
+        if (!gl) return null;
+        // Mostly transparent background, with a small 16x16 opaque red patch in the centre.
+        gl.clearColor(0, 0, 0, 0);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        gl.enable(gl.SCISSOR_TEST);
+        gl.scissor(56, 56, 16, 16);
+        gl.clearColor(1, 0, 0, 1);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        return canvas.toDataURL('image/png');
+      });
+
+    await app.patchSettings((s) => {
+      s.allowlist.canvas = ['localhost'];
+    });
+    const basePage = await app.newPage();
+    await basePage.goto(`http://localhost:${app.httpPort}/webgl-sparse-base`);
+    const baseline = await renderSparseWebgl(basePage);
+    expect(baseline).not.toBeNull();
+
+    await app.patchSettings((s) => {
+      s.allowlist.canvas = [];
+    });
+    const page = await app.newPage();
+    await page.goto(`http://localhost:${app.httpPort}/webgl-sparse-guarded`);
+    const first = await renderSparseWebgl(page);
+    const second = await renderSparseWebgl(page);
+    expect(first).not.toBeNull();
+    expect(first).toBe(second);
+    expect(first).not.toBe(baseline);
+
+    // Every changed pixel must be inside the opaque patch with ±1 RGB delta and alpha untouched.
+    const basePixels = await decodePng(decodeDataUrl(baseline!));
+    const guardedPixels = await decodePng(decodeDataUrl(first!));
+    let changed = 0;
+    for (let i = 0; i < basePixels.length; i += 4) {
+      expect(guardedPixels[i + 3]).toBe(basePixels[i + 3]);
+      const diff =
+        guardedPixels[i] !== basePixels[i] ||
+        guardedPixels[i + 1] !== basePixels[i + 1] ||
+        guardedPixels[i + 2] !== basePixels[i + 2];
+      if (!diff) continue;
+      changed += 1;
+      expect(basePixels[i + 3]).toBe(255);
+      expect(Math.abs(guardedPixels[i]! - basePixels[i]!)).toBe(1);
+      expect(Math.abs(guardedPixels[i + 1]! - basePixels[i + 1]!)).toBe(1);
+      expect(Math.abs(guardedPixels[i + 2]! - basePixels[i + 2]!)).toBe(1);
+    }
+    expect(changed).toBeGreaterThan(0);
+    expect(changed).toBeLessThanOrEqual(4);
+  });
+
   test('noises toDataURL/toBlob on detached copies without changing the source canvas', async ({
     app,
   }) => {

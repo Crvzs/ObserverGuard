@@ -7,7 +7,7 @@ import { defineConfig } from 'wxt';
  * declare optional host permissions.
  */
 const e2eHostAccess = process.env.OG_E2E_HOST_ACCESS === '1';
-const buildStamp = '2026.12 / v0.1.1';
+const buildStamp = '2026.12 / v0.1.2';
 
 export default defineConfig({
   outDir: process.env.OG_OUT_DIR || '.output',
@@ -16,7 +16,7 @@ export default defineConfig({
     short_name: 'Observer',
     description:
       'Blocks canvas fingerprints, strips tracking links, sends GPC and trims referrers. Local only, no telemetry.',
-    version: '0.1.1',
+    version: '0.1.2',
     permissions: ['storage', 'scripting', 'declarativeNetRequest', 'activeTab'],
     ...(e2eHostAccess
       ? { host_permissions: ['http://*/*', 'https://*/*'] }

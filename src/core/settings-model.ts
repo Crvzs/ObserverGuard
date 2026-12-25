@@ -12,6 +12,7 @@ export const POSTURE_IDS = [
   'thirdPartyCookies',
   'adPrivacy',
   'clearOnExit',
+  'webrtc',
 ] as const;
 export type PostureId = (typeof POSTURE_IDS)[number];
 
@@ -59,6 +60,7 @@ export function createDefaultSettings(): Settings {
       thirdPartyCookies: false,
       adPrivacy: false,
       clearOnExit: false,
+      webrtc: false,
     },
     badge: { enabled: false },
   };

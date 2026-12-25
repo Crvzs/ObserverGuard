@@ -1,6 +1,6 @@
 # Observer Guard
 
-**Observer OS / Guard — build 2026.12 / v0.1.1**
+**Observer OS / Guard — build 2026.12 / v0.1.2**
 
 Observer Guard is a small, stubborn Manifest V3 extension for Chrome that sits between your browser and the tracking economy. It adds noise to canvas readbacks, strips known tracking parameters from links and addresses, nudges plain `http` navigations toward HTTPS, sends Global Privacy Control (with optional third-party Referer trimming), and can dim bright pages at night. Everything runs locally inside the browser: no account, no analytics, no telemetry, no remote code, no runtime network requests.
 
@@ -13,7 +13,7 @@ Observer Guard is a small, stubborn Manifest V3 extension for Chrome that sits b
 
 | # | Module | Default | What it does | Per-site allowlist |
 | - | ------ | ------- | ------------ | ------------------ |
-| 01 | Canvas Guard | On | Perturbs up to 10 distinct pixels (±1–3 per RGB channel, alpha untouched) in `CanvasRenderingContext2D.getImageData`, `HTMLCanvasElement.toDataURL` / `toBlob` (on a detached copy), `OffscreenCanvasRenderingContext2D.getImageData`, `OffscreenCanvas.convertToBlob`, and WebGL/WebGL2 `readPixels` for `UNSIGNED_BYTE` RGBA, RGB and LUMINANCE_ALPHA client buffers. Noise is deterministic per document, so repeat readbacks stay consistent. Displayed pixels are never changed. | Skips both page scripts; native canvas behavior remains. |
+| 01 | Canvas Guard | On | Perturbs up to 4 distinct visible/edge pixels (±1 per RGB channel, alpha untouched) in `CanvasRenderingContext2D.getImageData`, `HTMLCanvasElement.toDataURL` / `toBlob` (on a detached copy), `OffscreenCanvasRenderingContext2D.getImageData`, `OffscreenCanvas.convertToBlob`, and WebGL/WebGL2 `readPixels` for `UNSIGNED_BYTE` RGBA, RGB and LUMINANCE_ALPHA client buffers. Noise is deterministic per document, so repeat readbacks stay consistent. Displayed pixels are never changed. | Skips both page scripts; native canvas behavior remains. |
 | 02 | Clean Links | On | Removes 105 exact tracking parameters plus `utm_`, `mtm_`, `pk_`, `hsa_`, `matomo_` and `_gac_` prefixes; unwraps Google AMP viewer and AMP cache URLs; strips link `ping` auditing attributes; cleans the address bar, SPA `history.pushState` / `replaceState` calls (same-origin only) and DOM mutations. | Removes DNR redirect exclusions and `excludeMatches` from page scripts. |
 | 03 | HTTPS Upgrade | On | Upgrades top-level `http://` navigations to HTTPS with `upgradeScheme`, skipping local and private hosts (localhost, loopback, RFC 1918 ranges, link-local, CGNAT, `.local`, `.internal`, `.home.arpa`, single-label hosts and more). | Excludes the host from the upgrade rule; local/private exclusions still apply. |
 | 04 | Dimmer | Off | Top-frame-only click-through overlay in an open shadow root, opacity `level / 100`, level 5–70 (default 35). A comfort tool, not a privacy control. | Page script is excluded on allowlisted hosts. |
@@ -21,7 +21,7 @@ Observer Guard is a small, stubborn Manifest V3 extension for Chrome that sits b
 
 Defaults: Canvas Guard, Clean Links, HTTPS Upgrade and Signal are on. Dimmer is off. Signal's GPC and Trim Referer sub-toggles are on. Settings live in `chrome.storage.local` only; nothing syncs to an account.
 
-### Deliberately out of scope for v0.1.1
+### Deliberately out of scope for v0.1.2
 
 Link destination preview, Fingerprint+ (audio farbling and broader WebGL spoofing beyond `readPixels`), cookie-banner rejection, link-bypass scripts, video downloading, tracker domain blocklists, clear-on-exit automation, remote rule fetching, telemetry/analytics, and any remote code. Observer Guard is not a content blocker; pair it with the tracker blocker you already trust.
 
@@ -43,7 +43,7 @@ Production bundles declare `optional_host_permissions: ["http://*/*", "https://*
 ## Using it
 
 - **Toolbar popup** (356px): current site host, module rows `01 / CANVAS` … `05 / SIGNAL` with global switches and per-site **Disable here / Enable here** actions, Signal sub-toggles, Dimmer strength slider, a clean-link preview with copy, the collapsible **Field Notes** drawer, and a compact **Field Manual ↗** button that opens `options.html`. Changing a site exemption for a page-script module shows an inline **Reload tab** prompt.
-- **Field Manual** (`options.html`): editorial onboarding with five numbered sections — `01 / POSTURE`, `02 / MODULES`, `03 / PERMISSIONS`, `04 / FIELD NOTES`, `05 / ABOUT`. Posture is a manual checklist for native Chrome privacy settings (HTTPS-First, Safe Browsing, third-party cookies, Ad privacy, clear-on-exit); Observer Guard never reads or flips Chrome settings. Section 04 also has an opt-in **Show event count on toolbar icon** toggle (off by default) for a per-tab badge with the current Field Notes total, capped at `999+`.
+- **Field Manual** (`options.html`): editorial onboarding with five numbered sections — `01 / POSTURE`, `02 / MODULES`, `03 / PERMISSIONS`, `04 / FIELD NOTES`, `05 / ABOUT`. Posture is a manual checklist for native Chrome privacy settings (HTTPS-First, Safe Browsing, third-party cookies, Ad privacy, clear-on-exit and WebRTC IP leaks); Observer Guard never reads or flips Chrome settings. Section 04 also has an opt-in **Show event count on toolbar icon** toggle (off by default) for a per-tab badge with the current Field Notes total, capped at `999+`.
 - **Field Notes:** per-tab counters for canvas readbacks noised, links cleaned, ping attributes removed, address updates cleaned, AMP links unwrapped, and removed tracking-parameter names, plus status lines for network-level modules. Notes come from the top frame only and live in `chrome.storage.session` under `og.notes.<tabId>`: replaced when the tab navigates to a new document, removed when the tab closes, and cleared when the browser session ends. They never touch disk or a network.
 - **Allowlists:** per-module host lists (`settings.allowlist[module]`). A rule covers the exact host and its subdomains; IPs and single-label hosts match only themselves. Hostnames are validated DNS labels (no ports, paths, credentials or whitespace).
 
@@ -67,14 +67,14 @@ Requirements: Node.js 20+ (built and verified on Node 26.13.1) and npm. For the 
 npm install            # also runs `wxt prepare`
 npm run dev            # WXT dev mode with hot reload
 npm run build          # production bundle -> .output/chrome-mv3
-npm run zip            # store archive -> .output/observer-guard-0.1.1-chrome.zip
+npm run zip            # store archive -> .output/observer-guard-0.1.2-chrome.zip
 npm run icons          # regenerate public/icon/{16,32,48,128}.png from assets/icon.svg
 npm run typecheck      # tsc --noEmit
 npm test               # Vitest unit suite
 npm run test:e2e       # Playwright end-to-end suite
 ```
 
-Build identity is fixed in `wxt.config.ts` (`name: "Observer Guard"`, `short_name: "Observer"`, `version: "0.1.1"`, build stamp `2026.12 / v0.1.1`, `homepage_url: "https://crvzs.xyz"`). The `__BUILD_STAMP__` Vite define feeds the popup and Field Manual footers. `minimum_chrome_version` is `120`.
+Build identity is fixed in `wxt.config.ts` (`name: "Observer Guard"`, `short_name: "Observer"`, `version: "0.1.2"`, build stamp `2026.12 / v0.1.2`, `homepage_url: "https://crvzs.xyz"`). The `__BUILD_STAMP__` Vite define feeds the popup and Field Manual footers. `minimum_chrome_version` is `120`.
 
 ### Architecture
 
@@ -105,8 +105,8 @@ public/
   icon/                  Generated PNG icons
 assets/icon.svg          OG monogram source
 scripts/generate-icons.mjs
-tests/unit/              137 Vitest tests across 8 files
-tests/e2e/               41 Playwright tests across 9 specs + local HTTP(S) fixtures
+tests/unit/              138 Vitest tests across 8 files
+tests/e2e/               42 Playwright tests across 9 specs + local HTTP(S) fixtures
 ```
 
 Content scripts are emitted as WXT **unlisted scripts** at the extension root (`canvas-main.js`, `canvas-isolated.js`, `links-main.js`, `links-isolated.js`, `dimmer.js`, `signal-main.js`). The manifest has no static `content_scripts`; `src/background/registrations.ts` registers them manually with `chrome.scripting.registerContentScripts` and `persistAcrossSessions: true`:
@@ -140,8 +140,8 @@ Signal's priority 100 sits above the local/private allow rules (20), so GPC and 
 
 ```sh
 npm run typecheck   # clean
-npm test            # 137 unit tests, 8 files
-npm run test:e2e    # 41 Playwright tests, 9 specs, 1 worker
+npm test            # 138 unit tests, 8 files
+npm run test:e2e    # 42 Playwright tests, 9 specs, 1 worker
 ```
 
 - **Unit tests** (`tests/unit/`) cover URL cleaning and AMP unwrapping, allowlist normalization/matching, settings normalization, DNR rule shapes, content-script registrations, popup status logic, badge formatting/event totals and the extracted 2D/WebGL pixel perturbation helpers (RGBA, RGB, LUMINANCE_ALPHA, `dstOffset`, bounds, determinism).
@@ -150,7 +150,7 @@ npm run test:e2e    # 41 Playwright tests, 9 specs, 1 worker
   - Coverage: Canvas noise/determinism/tainted-canvas errors/OffscreenCanvas/WebGL `readPixels`/allowlists; Clean Links DOM, SPA history, AMP viewer/cache unwrap, allowlists; Dimmer overlay, click-through, live settings, iframes; Signal headers/getter/sub-toggles/allowlists; DNR redirects, HTTPS upgrade/exclusions, rule reconciliation; popup flows (Field Manual shortcut, reload prompt, Field Notes); toolbar badge toggle, updates, clears and persistence; Field Manual persistence, validation, focus/selection retention; production manifest, bundled assets, ungranted UX and zero remote requests from extension pages.
   - `sharp` decodes PNG output to verify noise pixels and bounds.
 
-## Known limitations of v0.1.1
+## Known limitations of v0.1.2
 
 - **Canvas Guard** perturbs 2D and OffscreenCanvas readbacks, HTML canvas `toDataURL`/`toBlob`, and WebGL/WebGL2 `readPixels` for `UNSIGNED_BYTE` RGBA, RGB and LUMINANCE_ALPHA client buffers. Other WebGL formats/types (single-channel/depth, float/half-float, WebGL2 PBO offset reads) are left untouched so GPGPU and WebGL apps keep working, and a script running before page load can still observe pixels on screen. Tainted-canvas `SecurityError` behavior is preserved and failed reads are not counted.
 - **Signal** adds `Sec-GPC: 1` to requests and defines `navigator.globalPrivacyControl` in pages. Workers receive the header but their `navigator` object is not patched. The extension does not attempt to enforce GPC requests legally; it only sends the signal.
@@ -164,7 +164,7 @@ npm run test:e2e    # 41 Playwright tests, 9 specs, 1 worker
 1. `npm run typecheck && npm test && npm run test:e2e && npm run build && npm run zip`.
 2. Verify `.output/chrome-mv3/manifest.json`: MV3, optional host permissions only, permissions `storage`, `scripting`, `declarativeNetRequest`, `activeTab`, no static `content_scripts`, `minimum_chrome_version: "120"`.
 3. Publish [PRIVACY.md](PRIVACY.md) at the public privacy URL (recommended: `https://crvzs.xyz/observer-guard/privacy`) and fill the remaining placeholders in [STORE_LISTING.md](STORE_LISTING.md).
-4. Upload `.output/observer-guard-0.1.1-chrome.zip` with listing copy, permission justifications, screenshots and promo tiles as described in [STORE_LISTING.md](STORE_LISTING.md).
+4. Upload `.output/observer-guard-0.1.2-chrome.zip` with listing copy, permission justifications, screenshots and promo tiles as described in [STORE_LISTING.md](STORE_LISTING.md).
 5. After review, add the Chrome Web Store URL to this README and the Field Manual link if desired.
 
 ## License

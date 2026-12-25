@@ -107,7 +107,9 @@ test.describe('Page-world hardening', () => {
     expect(result.gpc).toBe(true);
   });
 
-  test('leaves no detectable globals and keeps patched functions looking native', async ({ app }) => {
+  test('leaves no detectable globals, keeps Function.prototype.toString native, and preserves method metadata', async ({
+    app,
+  }) => {
     const page = await app.newPage();
     await page.goto(`http://localhost:${app.httpPort}/stealth`);
 
@@ -119,24 +121,28 @@ test.describe('Page-world hardening', () => {
       return {
         globals: Object.getOwnPropertyNames(window).filter((key) => /observerguard|^__og/i.test(key)),
         symbols: Object.getOwnPropertySymbols(window).length,
-        getImageData: Function.prototype.toString.call(CanvasRenderingContext2D.prototype.getImageData),
         getImageDataName: CanvasRenderingContext2D.prototype.getImageData.name,
         getImageDataLength: CanvasRenderingContext2D.prototype.getImageData.length,
-        toDataURL: Function.prototype.toString.call(HTMLCanvasElement.prototype.toDataURL),
         toDataURLName: HTMLCanvasElement.prototype.toDataURL.name,
-        toBlob: Function.prototype.toString.call(HTMLCanvasElement.prototype.toBlob),
-        webglReadPixels: webglProto ? Function.prototype.toString.call(webglProto.readPixels) : null,
+        toBlobName: HTMLCanvasElement.prototype.toBlob.name,
         webglReadPixelsName: webglProto?.readPixels.name ?? null,
         webglReadPixelsLength: webglProto?.readPixels.length ?? null,
-        webgl2ReadPixels: webgl2Proto ? Function.prototype.toString.call(webgl2Proto.readPixels) : null,
         webgl2ReadPixelsName: webgl2Proto?.readPixels.name ?? null,
         webgl2ReadPixelsLength: webgl2Proto?.readPixels.length ?? null,
-        pushState: Function.prototype.toString.call(History.prototype.pushState),
         pushStateName: History.prototype.pushState.name,
         pushStateLength: History.prototype.pushState.length,
+        // Function.prototype.toString must remain completely untouched native C++.
         toStringItself: Function.prototype.toString.call(Function.prototype.toString),
         toStringViaMethod: Function.prototype.toString.toString(),
-        gpcGetter: gpcGetter ? Function.prototype.toString.call(gpcGetter) : null,
+        toStringProxyResult: Function.prototype.toString.call(new Proxy(() => undefined, {})),
+        toStringProtoObjectThrows: (() => {
+          try {
+            Function.prototype.toString.call(Object.create(Function.prototype));
+            return 'no-throw';
+          } catch (error) {
+            return (error as Error).constructor.name;
+          }
+        })(),
         gpcGetterName: gpcGetter?.name ?? null,
         toBlobPrototype: 'prototype' in HTMLCanvasElement.prototype.toBlob,
         illegalThis: (() => {
@@ -152,24 +158,20 @@ test.describe('Page-world hardening', () => {
 
     expect(result.globals).toEqual([]);
     expect(result.symbols).toBe(0);
-    expect(result.getImageData).toBe('function getImageData() { [native code] }');
     expect(result.getImageDataName).toBe('getImageData');
     expect(result.getImageDataLength).toBe(4);
-    expect(result.toDataURL).toBe('function toDataURL() { [native code] }');
     expect(result.toDataURLName).toBe('toDataURL');
-    expect(result.toBlob).toBe('function toBlob() { [native code] }');
-    expect(result.webglReadPixels).toBe('function readPixels() { [native code] }');
+    expect(result.toBlobName).toBe('toBlob');
     expect(result.webglReadPixelsName).toBe('readPixels');
     expect(result.webglReadPixelsLength).toBe(7);
-    expect(result.webgl2ReadPixels).toBe('function readPixels() { [native code] }');
     expect(result.webgl2ReadPixelsName).toBe('readPixels');
     expect(result.webgl2ReadPixelsLength).toBe(7);
-    expect(result.pushState).toBe('function pushState() { [native code] }');
     expect(result.pushStateName).toBe('pushState');
     expect(result.pushStateLength).toBe(2);
     expect(result.toStringItself).toBe('function toString() { [native code] }');
     expect(result.toStringViaMethod).toBe('function toString() { [native code] }');
-    expect(result.gpcGetter).toBe('function get globalPrivacyControl() { [native code] }');
+    expect(result.toStringProxyResult).toBe('function () { [native code] }');
+    expect(result.toStringProtoObjectThrows).toBe('TypeError');
     expect(result.gpcGetterName).toBe('get globalPrivacyControl');
     expect(result.toBlobPrototype).toBe(false);
     expect(result.illegalThis).toBe('TypeError');

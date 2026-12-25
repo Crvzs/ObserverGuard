@@ -133,4 +133,17 @@ export const POSTURE_ITEMS: PostureMeta[] = [
       'Enable Delete browsing data on exit and select cookies, site data and cache.',
     ],
   },
+  {
+    id: 'webrtc',
+    number: '06',
+    title: 'WebRTC IP leaks',
+    blurb:
+      'WebRTC can reveal your local or public IP address even when using a VPN. Native browser/VPN controls handle this more cleanly than JS spoofing.',
+    chromePath: 'chrome://settings/privacy',
+    chromeUrl: 'chrome://settings/privacy',
+    steps: [
+      'Enable your VPN client’s WebRTC leak protection or system-level kill switch.',
+      'In Chrome/Edge privacy settings (or enterprise WebRTCIPHandlingPolicy), restrict WebRTC to non-proxied UDP off when you do not need peer-to-peer calls.',
+    ],
+  },
 ];
