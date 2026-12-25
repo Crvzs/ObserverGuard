@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { createDefaultSettings, type Settings } from '../../src/core/settings-model';
 import { expect, test } from './fixtures';
 
 test.describe('Options / Field Manual', () => {
@@ -103,6 +105,19 @@ test.describe('Options / Field Manual', () => {
     }
     await expect(page.locator('.posture-progress')).toContainText('0 / 6 marked done');
 
+    // Optional native Chrome controls start ungranted and inert.
+    const nativeCard = page.locator('[data-native-privacy]');
+    await expect(nativeCard.locator('h3')).toHaveText('Native Chrome controls (optional)');
+    await expect(nativeCard.locator('[data-privacy-status]')).toHaveText('Not granted');
+    await expect(nativeCard.locator('[data-privacy-status]')).toHaveAttribute(
+      'data-privacy-status',
+      'missing',
+    );
+    await expect(nativeCard).toContainText('never on install');
+    await expect(nativeCard.locator('[data-privacy-grant]')).toHaveText('Grant privacy controls');
+    await expect(nativeCard.locator('[data-privacy-revoke]')).toHaveCount(0);
+    await expect(nativeCard.locator('input[type="checkbox"]')).toHaveCount(0);
+
     // Module cards defaults.
     const modules = await page.evaluate(() =>
       Array.from(document.querySelectorAll<HTMLElement>('.module-card')).map((card) => ({
@@ -163,6 +178,12 @@ test.describe('Options / Field Manual', () => {
     for (const card of await page.locator('.module-card .allowlist-empty').all()) {
       await expect(card).toHaveText('On everywhere — no site exemptions.');
     }
+    const customParams = page.locator('[data-custom-params]');
+    await expect(customParams.locator('.allowlist-head')).toContainText('0 / 100');
+    await expect(customParams.locator('.custom-params-empty')).toHaveText(
+      'No custom parameters — built-in tracking params are still stripped.',
+    );
+    await expect(customParams.locator('[data-custom-params-form] input')).toHaveValue('');
 
     // Permissions section with host access present (E2E build).
     await expect(page.locator('[data-access-status]')).toHaveText('Granted');
@@ -177,25 +198,28 @@ test.describe('Options / Field Manual', () => {
       'scripting',
       'declarativeNetRequest',
       'activeTab',
+      'contextMenus',
       'optional · http://*/* · https://*/*',
+      'optional · privacy',
     ]);
 
     // Field Notes and About copy.
     await expect(page.locator('.notes-example')).toContainText('12 canvas readbacks noised');
+    await expect(page.locator('.notes-example')).toContainText('redirect unwrapped');
     expect(await page.locator('.notes-points li').count()).toBe(5);
-    await expect(page.locator('.limits-card h3')).toHaveText('Honest limits of v0.1.2');
-    expect(await page.locator('.limits-card li').count()).toBe(6);
+    await expect(page.locator('.limits-card h3')).toHaveText('Honest limits of v0.2.0');
+    expect(await page.locator('.limits-card li').count()).toBe(7);
     const colophon = await page.evaluate(() =>
       Array.from(document.querySelectorAll('.colophon span')).map((span) => span.textContent),
     );
     expect(colophon[0]).toContain('Typefaces: Fraunces, Archivo and Departure Mono');
-    expect(colophon[1]).toBe('Observer Guard · Build 2026.12 / v0.1.2 · MIT');
+    expect(colophon[1]).toBe('Observer Guard · Build 2026.12 / v0.2.0 · MIT');
     const footerRow = await page.evaluate(() =>
       Array.from(document.querySelectorAll('.site-footer-row span')).map((span) => span.textContent),
     );
     expect(footerRow).toEqual([
-      'Local only · No telemetry · Build 2026.12 / v0.1.2',
-      'Observer Guard v0.1.2 · Observer OS / Crvzs',
+      'Local only · No telemetry · Build 2026.12 / v0.2.0',
+      'Observer Guard v0.2.0 · Observer OS / Crvzs',
     ]);
 
     // All three bundled fonts load locally; no network is needed for them.
@@ -422,5 +446,370 @@ test.describe('Options / Field Manual', () => {
         },
         linksAllowlist: [],
       });
+  });
+
+  test('grants, toggles and revokes native privacy controls from the Field Manual', async ({
+    app,
+  }) => {
+    const page = await app.openOptions();
+    const patched = await page.evaluate(() => {
+      type PermissionsApi = {
+        request: (details: { permissions?: string[] }) => Promise<boolean>;
+        contains: (details: { permissions?: string[] }) => Promise<boolean>;
+        remove: (details: { permissions?: string[] }) => Promise<boolean>;
+      };
+      const permissions = (chrome as unknown as { permissions: PermissionsApi }).permissions;
+      let granted = false;
+      try {
+        Object.defineProperty(permissions, 'request', {
+          configurable: true,
+          value: async (details: { permissions?: string[] }) => {
+            if (details.permissions?.includes('privacy')) {
+              granted = true;
+              return true;
+            }
+            return false;
+          },
+        });
+        Object.defineProperty(permissions, 'contains', {
+          configurable: true,
+          value: async (details: { permissions?: string[] }) => {
+            if (details.permissions?.includes('privacy')) return granted;
+            return false;
+          },
+        });
+        Object.defineProperty(permissions, 'remove', {
+          configurable: true,
+          value: async (details: { permissions?: string[] }) => {
+            if (details.permissions?.includes('privacy')) {
+              granted = false;
+              return true;
+            }
+            return false;
+          },
+        });
+        return true;
+      } catch {
+        return false;
+      }
+    });
+    expect(patched).toBe(true);
+
+    await page.locator('[data-privacy-grant]').click();
+    const card = page.locator('[data-native-privacy]');
+    await expect(card.locator('[data-privacy-status]')).toHaveText('Granted');
+    await expect(card.locator('[data-privacy-status]')).toHaveAttribute(
+      'data-privacy-status',
+      'granted',
+    );
+    await expect(page.locator('[data-privacy-feedback]')).toHaveText(
+      'Privacy controls granted. The switches below apply immediately.',
+    );
+    await expect(page.locator('[data-privacy-feedback]')).toHaveClass(/is-ok/);
+    await expect(page.locator('[data-privacy-grant]')).toHaveCount(0);
+    await expect(page.locator('[data-privacy-revoke]')).toHaveText('Revoke privacy access');
+    await expect
+      .poll(() => page.evaluate(() => document.activeElement?.getAttribute('data-focus') ?? ''))
+      .toBe('privacy-revoke');
+
+    const rows = page.locator('.native-privacy-row');
+    await expect(rows).toHaveCount(3);
+    await expect(rows.nth(0)).toContainText('Protect WebRTC IP');
+    await expect(rows.nth(1)).toContainText('Disable hyperlink auditing (ping)');
+    await expect(rows.nth(2)).toContainText('Turn off Chrome Ad privacy');
+    for (const id of ['webrtc', 'hyperlinkAuditing', 'adPrivacy']) {
+      await expect(page.locator(`#native-privacy-${id}`)).not.toBeChecked();
+    }
+
+    for (const id of ['webrtc', 'hyperlinkAuditing', 'adPrivacy'] as const) {
+      await page.locator(`.native-privacy-row:has(#native-privacy-${id}) .og-toggle`).click();
+      await expect
+        .poll(async () => (await app.getSettings()).nativePrivacy[id])
+        .toBe(true);
+      await expect(page.locator(`#native-privacy-${id}`)).toBeChecked();
+      await expect
+        .poll(() => page.evaluate(() => document.activeElement?.id ?? ''))
+        .toBe(`native-privacy-${id}`);
+    }
+
+    await page.locator('[data-privacy-revoke]').click();
+    await expect(card.locator('[data-privacy-status]')).toHaveText('Not granted');
+    await expect(card.locator('[data-privacy-status]')).toHaveAttribute(
+      'data-privacy-status',
+      'missing',
+    );
+    await expect(page.locator('[data-privacy-feedback]')).toHaveText(
+      'Privacy access revoked. Observer Guard released the settings it controlled.',
+    );
+    await expect(page.locator('[data-privacy-grant]')).toHaveText('Grant privacy controls');
+    await expect(page.locator('[data-privacy-revoke]')).toHaveCount(0);
+    await expect(page.locator('.native-privacy-row')).toHaveCount(0);
+    await expect
+      .poll(() => page.evaluate(() => document.activeElement?.getAttribute('data-focus') ?? ''))
+      .toBe('privacy-grant');
+    // Stored toggles survive revocation so they re-apply when access is granted again.
+    expect((await app.getSettings()).nativePrivacy).toEqual({
+      webrtc: true,
+      hyperlinkAuditing: true,
+      adPrivacy: true,
+    });
+
+    await page.locator('[data-privacy-grant]').click();
+    await expect(page.locator('.native-privacy-row')).toHaveCount(3);
+    for (const id of ['webrtc', 'hyperlinkAuditing', 'adPrivacy']) {
+      await expect(page.locator(`#native-privacy-${id}`)).toBeChecked();
+    }
+  });
+
+  test('edits custom tracking parameters with validation, focus and live rule updates', async ({
+    app,
+  }) => {
+    const page = await app.openOptions();
+    const input = page.locator('#custom-param');
+    const feedback = page.locator('[data-custom-feedback]');
+
+    await input.fill('  REF_CODE  ');
+    await input.press('Enter');
+    await expect
+      .poll(async () => (await app.getSettings()).modules.links.customParams)
+      .toEqual(['ref_code']);
+    await expect(page.locator('[data-custom-param="ref_code"]')).toContainText('ref_code');
+    await expect(feedback).toHaveText('Cleaning “ref_code” from links and addresses.');
+    await expect(feedback).toHaveClass(/is-ok/);
+    await expect(input).toHaveValue('');
+    await expect
+      .poll(() => page.evaluate(() => document.activeElement?.id ?? ''))
+      .toBe('custom-param');
+    await expect
+      .poll(async () => {
+        const rule = (await app.getRules()).find((candidate) => candidate.id === 1001);
+        return rule?.action.redirect?.transform?.queryTransform?.removeParams?.includes('ref_code') ?? false;
+      })
+      .toBe(true);
+
+    // Invalid name: error feedback, draft kept, focus and selection preserved.
+    await input.fill('Bad Param');
+    await input.evaluate((element: HTMLInputElement) => element.setSelectionRange(1, 5));
+    await input.press('Enter');
+    await expect(feedback).toHaveText('Use 1–48 letters, numbers, dots, underscores or hyphens.');
+    await expect(feedback).toHaveClass(/is-error/);
+    await expect(input).toHaveValue('Bad Param');
+    await expect(input).toBeFocused();
+    const selection = await page.evaluate(() => {
+      const active = document.activeElement;
+      return active instanceof HTMLInputElement
+        ? { start: active.selectionStart, end: active.selectionEnd }
+        : null;
+    });
+    expect(selection).toEqual({ start: 1, end: 5 });
+    expect((await app.getSettings()).modules.links.customParams).toEqual(['ref_code']);
+
+    // Duplicate after normalization.
+    await input.fill('REF_CODE');
+    await input.press('Enter');
+    await expect(feedback).toHaveText('ref_code is already in the list.');
+    await expect(feedback).toHaveClass(/is-error/);
+
+    // Empty submission.
+    await input.fill('');
+    await input.press('Enter');
+    await expect(feedback).toHaveText('Enter a parameter name like ref_code.');
+    await expect(feedback).toHaveClass(/is-error/);
+
+    // Submit with the button, normalized and appended.
+    await input.fill('Custom.Thing');
+    await page.locator('[data-custom-params-form] button[type="submit"]').click();
+    await expect
+      .poll(async () => (await app.getSettings()).modules.links.customParams)
+      .toEqual(['ref_code', 'custom.thing']);
+    await expect(page.locator('[data-custom-param="custom.thing"]')).toContainText('custom.thing');
+    await expect(page.locator('[data-custom-params] .allowlist-head')).toContainText('2 / 100');
+    await expect(feedback).toHaveText('Cleaning “custom.thing” from links and addresses.');
+    await expect(input).toHaveValue('');
+    await expect
+      .poll(() => page.evaluate(() => document.activeElement?.id ?? ''))
+      .toBe('custom-param');
+    await expect
+      .poll(async () => {
+        const rule = (await app.getRules()).find((candidate) => candidate.id === 1001);
+        return rule?.action.redirect?.transform?.queryTransform?.removeParams ?? [];
+      })
+      .toEqual(expect.arrayContaining(['ref_code', 'custom.thing']));
+
+    // Remove chips.
+    await page
+      .locator('button[aria-label="Remove ref_code from custom tracking parameters"]')
+      .click();
+    await expect
+      .poll(async () => (await app.getSettings()).modules.links.customParams)
+      .toEqual(['custom.thing']);
+    await expect(page.locator('[data-custom-param="ref_code"]')).toHaveCount(0);
+    await expect
+      .poll(() => page.evaluate(() => document.activeElement?.id ?? ''))
+      .toBe('custom-param');
+
+    await page
+      .locator('button[aria-label="Remove custom.thing from custom tracking parameters"]')
+      .click();
+    await expect
+      .poll(async () => (await app.getSettings()).modules.links.customParams)
+      .toEqual([]);
+    await expect(page.locator('[data-custom-params] .custom-params-empty')).toHaveText(
+      'No custom parameters — built-in tracking params are still stripped.',
+    );
+    await expect(page.locator('[data-custom-params] .allowlist-head')).toContainText('0 / 100');
+    await expect
+      .poll(async () => {
+        const rule = (await app.getRules()).find((candidate) => candidate.id === 1001);
+        return rule?.action.redirect?.transform?.queryTransform?.removeParams?.includes('ref_code') ?? true;
+      })
+      .toBe(false);
+  });
+
+  test('exports, imports and resets settings from Backup & restore', async ({ app }) => {
+    const page = await app.openOptions();
+    await page.locator('.module-card[data-module="dimmer"] .og-toggle').click();
+    await expect
+      .poll(async () => (await app.getSettings()).modules.dimmer.enabled)
+      .toBe(true);
+    await page.locator('[data-posture="httpsFirst"] input').check();
+    await expect
+      .poll(async () => (await app.getSettings()).posture.httpsFirst)
+      .toBe(true);
+    const customInput = page.locator('#custom-param');
+    await customInput.fill('ref_code');
+    await customInput.press('Enter');
+    await expect
+      .poll(async () => (await app.getSettings()).modules.links.customParams)
+      .toEqual(['ref_code']);
+
+    // Export downloads a normalized JSON snapshot of local settings.
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.locator('[data-backup-export]').click(),
+    ]);
+    expect(download.suggestedFilename()).toBe('observer-guard-settings.json');
+    const downloadPath = await download.path();
+    expect(downloadPath).not.toBeNull();
+    const exported = JSON.parse(readFileSync(downloadPath!, 'utf8')) as Settings;
+    expect(exported.modules.dimmer).toEqual({ enabled: true, level: 35 });
+    expect(exported.modules.links.customParams).toEqual(['ref_code']);
+    expect(exported.posture.httpsFirst).toBe(true);
+    expect(exported.nativePrivacy).toEqual({
+      webrtc: false,
+      hyperlinkAuditing: false,
+      adPrivacy: false,
+    });
+    const backupFeedback = page.locator('[data-backup-feedback]');
+    await expect(backupFeedback).toHaveText('Exported observer-guard-settings.json.');
+    await expect(backupFeedback).toHaveClass(/is-ok/);
+    await expect
+      .poll(() => page.evaluate(() => document.activeElement?.getAttribute('data-focus') ?? ''))
+      .toBe('backup-export');
+
+    // Change settings away from the exported snapshot.
+    await app.patchSettings((draft) => {
+      draft.modules.dimmer.enabled = false;
+      draft.modules.links.customParams = [];
+      draft.posture.httpsFirst = false;
+    });
+    await expect(page.locator('#module-dimmer-toggle')).not.toBeChecked();
+    await expect(page.locator('[data-custom-param="ref_code"]')).toHaveCount(0);
+
+    const importInput = page.locator('[data-backup-import]');
+    await expect(importInput).toHaveAttribute('accept', 'application/json');
+    await expect(importInput).toHaveAttribute('aria-label', 'Import settings JSON');
+
+    // Import a valid exported snapshot.
+    await importInput.setInputFiles({
+      name: 'observer-guard-settings.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify(exported)),
+    });
+    await expect
+      .poll(async () => {
+        const settings = await app.getSettings();
+        return {
+          dimmer: settings.modules.dimmer.enabled,
+          customParams: settings.modules.links.customParams,
+          httpsFirst: settings.posture.httpsFirst,
+        };
+      })
+      .toEqual({ dimmer: true, customParams: ['ref_code'], httpsFirst: true });
+    await expect(backupFeedback).toHaveText('Imported settings from JSON.');
+    await expect(backupFeedback).toHaveClass(/is-ok/);
+    await expect(page.locator('#module-dimmer-toggle')).toBeChecked();
+    await expect(page.locator('[data-posture="httpsFirst"] input')).toBeChecked();
+    await expect(page.locator('[data-custom-param="ref_code"]')).toContainText('ref_code');
+    await expect
+      .poll(async () => {
+        const rule = (await app.getRules()).find((candidate) => candidate.id === 1001);
+        return rule?.action.redirect?.transform?.queryTransform?.removeParams?.includes('ref_code') ?? false;
+      })
+      .toBe(true);
+    await expect
+      .poll(() => page.evaluate(() => document.activeElement?.getAttribute('data-focus') ?? ''))
+      .toBe('backup-import');
+
+    // Invalid JSON leaves settings untouched.
+    await importInput.setInputFiles({
+      name: 'broken.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from('{not json'),
+    });
+    await expect(backupFeedback).toHaveText('That file is not valid JSON. Nothing was imported.');
+    await expect(backupFeedback).toHaveClass(/is-error/);
+    expect((await app.getSettings()).modules.links.customParams).toEqual(['ref_code']);
+
+    // Non-object JSON is rejected too.
+    await importInput.setInputFiles({
+      name: 'array.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from('[]'),
+    });
+    await expect(backupFeedback).toHaveText(
+      'Settings must be a JSON object. Nothing was imported.',
+    );
+    await expect(backupFeedback).toHaveClass(/is-error/);
+    expect((await app.getSettings()).modules.dimmer.enabled).toBe(true);
+
+    // Reset requires a second, explicit confirmation click.
+    const reset = page.locator('[data-backup-reset]');
+    await expect(reset).toHaveText('Reset to defaults');
+    await expect(reset).toHaveAttribute('data-confirm', 'false');
+    await reset.click();
+    await expect(reset).toHaveText('Confirm reset');
+    await expect(reset).toHaveAttribute('data-confirm', 'true');
+    await expect(backupFeedback).toHaveText(
+      'Press “Confirm reset” to restore every default setting.',
+    );
+    await expect(backupFeedback).toHaveClass(/is-ok/);
+    await expect
+      .poll(() => page.evaluate(() => document.activeElement?.getAttribute('data-focus') ?? ''))
+      .toBe('backup-reset');
+    expect((await app.getSettings()).modules.dimmer.enabled).toBe(true);
+    expect((await app.getSettings()).modules.links.customParams).toEqual(['ref_code']);
+
+    await reset.click();
+    await expect.poll(async () => await app.getSettings()).toEqual(createDefaultSettings());
+    await expect(reset).toHaveText('Reset to defaults');
+    await expect(reset).toHaveAttribute('data-confirm', 'false');
+    await expect(backupFeedback).toHaveText('All settings reset to defaults.');
+    await expect(backupFeedback).toHaveClass(/is-ok/);
+    await expect(page.locator('#module-dimmer-toggle')).not.toBeChecked();
+    await expect(page.locator('[data-posture="httpsFirst"] input')).not.toBeChecked();
+    await expect(page.locator('[data-custom-param="ref_code"]')).toHaveCount(0);
+    await expect
+      .poll(() => page.evaluate(() => document.activeElement?.getAttribute('data-focus') ?? ''))
+      .toBe('backup-reset');
+    await expect
+      .poll(async () => {
+        const rule = (await app.getRules()).find((candidate) => candidate.id === 1001);
+        return rule?.action.redirect?.transform?.queryTransform?.removeParams?.includes('ref_code') ?? true;
+      })
+      .toBe(false);
+    await expect
+      .poll(async () => (await app.getScripts()).map((script) => script.id))
+      .not.toContain('og-dimmer');
   });
 });

@@ -142,7 +142,7 @@ test.describe('Popup', () => {
     ]);
     await expect(popup.locator('.og-note-foot')).toContainText('Memory-only for this tab');
     await expect(popup.locator('.og-footer')).toHaveText(
-      'LOCAL ONLY · NO TELEMETRY · BUILD 2026.12 / v0.1.2',
+      'LOCAL ONLY · NO TELEMETRY · BUILD 2026.12 / v0.2.0',
     );
 
     // Collapsing the drawer keeps the event summary.
@@ -365,10 +365,11 @@ test.describe('Popup', () => {
     );
     await app.patchSettings((s) => {
       s.allowlist.links = ['localhost'];
+      s.modules.links.customParams = ['ref_code'];
     });
 
     const port = app.httpPort;
-    const rawUrl = `http://localhost:${port}/kept?utm_source=news&id=7&fbclid=zzz#frag`;
+    const rawUrl = `http://localhost:${port}/kept?utm_source=news&id=7&ref_code=abc&fbclid=zzz#frag`;
     const page = await app.newPage();
     await page.goto(rawUrl);
     await page.waitForTimeout(400);

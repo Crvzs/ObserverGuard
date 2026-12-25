@@ -6,8 +6,9 @@ import {
   type SyncResponse,
 } from '../src/core/messages';
 import { hasSiteAccess } from '../src/core/permissions';
-import { ensureSettings } from '../src/core/settings';
-import { SETTINGS_KEY } from '../src/core/settings-model';
+import { ensureSettings, loadSettings, updateSettings } from '../src/core/settings';
+import { SETTINGS_KEY, type Settings } from '../src/core/settings-model';
+import { cleanUrl } from '../src/core/urls';
 import {
   addCanvasReads,
   addLinksDelta,
@@ -16,7 +17,10 @@ import {
   removeTabNotes,
   type NotesSender,
 } from '../src/background/notes';
+import { copyCleanLinkInTab } from '../src/background/copy';
 import { scheduleReconcile, scheduleReconcileInBackground } from '../src/background/sync';
+
+export const CONTEXT_MENU_COPY = 'og-copy-clean-link';
 
 function senderToNotesSender(sender: Browser.runtime.MessageSender): NotesSender | null {
   const tabId = sender.tab?.id;
@@ -47,12 +51,87 @@ async function handleSync(): Promise<SyncResponse> {
   }
 }
 
+function cleanLinkForSettings(rawUrl: string, settings: Settings) {
+  return cleanUrl(rawUrl, {
+    amp: true,
+    redirects: true,
+    extraParams: settings.modules.links.customParams,
+  });
+}
+
+async function registerContextMenus(): Promise<void> {
+  const menus = browser.contextMenus;
+  if (!menus) return;
+  try {
+    await menus.removeAll();
+  } catch {
+    // Nothing registered yet, or the API is unavailable; creation still gets a try.
+  }
+  try {
+    menus.create(
+      {
+        id: CONTEXT_MENU_COPY,
+        title: 'Copy clean link',
+        contexts: ['link'],
+      },
+      () => {
+        // Reading lastError suppresses "duplicate id" noise from Chrome.
+        void browser.runtime.lastError;
+      },
+    );
+  } catch (error) {
+    console.warn('[Observer Guard] Could not register the context menu.', error);
+  }
+}
+
+async function handleToggleDimmerCommand(): Promise<void> {
+  try {
+    await updateSettings((draft) => {
+      draft.modules.dimmer.enabled = !draft.modules.dimmer.enabled;
+    });
+    scheduleReconcileInBackground();
+  } catch (error) {
+    console.warn('[Observer Guard] Could not toggle Dimmer from the keyboard shortcut.', error);
+  }
+}
+
+async function handleCopyCleanLinkCommand(): Promise<void> {
+  try {
+    const tabs = await browser.tabs.query({ active: true, currentWindow: true });
+    const tab = tabs[0];
+    if (!tab || typeof tab.id !== 'number' || typeof tab.url !== 'string') return;
+    if (!/^https?:\/\//i.test(tab.url)) return;
+    const settings = await loadSettings();
+    const result = cleanLinkForSettings(tab.url, settings);
+    await copyCleanLinkInTab(tab.id, result.url, result.changed);
+  } catch (error) {
+    console.warn('[Observer Guard] Could not copy the current tab link from the shortcut.', error);
+  }
+}
+
+async function handleContextMenuCopyCleanLink(
+  info: Browser.contextMenus.OnClickData,
+  tab?: Browser.tabs.Tab,
+): Promise<void> {
+  if (info.menuItemId !== CONTEXT_MENU_COPY) return;
+  if (typeof info.linkUrl !== 'string' || info.linkUrl.length === 0) return;
+  if (!tab || typeof tab.id !== 'number') return;
+  try {
+    const settings = await loadSettings();
+    const result = cleanLinkForSettings(info.linkUrl, settings);
+    await copyCleanLinkInTab(tab.id, result.url, result.changed);
+  } catch (error) {
+    console.warn('[Observer Guard] Could not copy clean link from the context menu.', error);
+  }
+}
+
 export default defineBackground(() => {
   browser.runtime.onInstalled.addListener((details) => {
     void (async () => {
       await ensureSettings().catch((error) => {
         console.error('[Observer Guard] Could not initialize settings.', error);
       });
+      await registerContextMenus();
       if (details.reason === 'install') {
         try {
           await browser.tabs.create({ url: browser.runtime.getURL('/options.html') });
@@ -65,9 +144,13 @@ export default defineBackground(() => {
   });
 
   browser.runtime.onStartup.addListener(() => {
-    ensureSettings()
-      .catch((error) => console.error('[Observer Guard] Could not initialize settings.', error))
-      .finally(scheduleReconcileInBackground);
+    void (async () => {
+      await ensureSettings().catch((error) =>
+        console.error('[Observer Guard] Could not initialize settings.', error),
+      );
+      await registerContextMenus();
+      scheduleReconcileInBackground();
+    })();
   });
 
   browser.permissions.onAdded.addListener(() => scheduleReconcileInBackground());
@@ -80,6 +163,18 @@ export default defineBackground(() => {
 
   browser.tabs.onRemoved.addListener((tabId) => {
     void removeTabNotes(tabId).catch(() => undefined);
+  });
+
+  browser.contextMenus.onClicked.addListener((info, tab) => {
+    void handleContextMenuCopyCleanLink(info, tab);
+  });
+
+  browser.commands.onCommand.addListener((command) => {
+    if (command === 'toggle-dimmer') {
+      void handleToggleDimmerCommand();
+    } else if (command === 'copy-clean-link') {
+      void handleCopyCleanLinkCommand();
+    }
   });
 
   browser.runtime.onMessage.addListener((raw, sender, sendResponse) => {

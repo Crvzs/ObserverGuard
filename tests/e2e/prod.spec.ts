@@ -29,11 +29,22 @@ test.describe('Production bundle (optional host permissions, ungranted)', () => 
       manifest_version: 3,
       name: 'Observer Guard',
       short_name: 'Observer',
-      version: '0.1.2',
+      version: '0.2.0',
       minimum_chrome_version: '120',
       homepage_url: 'https://crvzs.xyz',
-      permissions: ['storage', 'scripting', 'declarativeNetRequest', 'activeTab'],
+      permissions: ['storage', 'scripting', 'declarativeNetRequest', 'activeTab', 'contextMenus'],
+      optional_permissions: ['privacy'],
       optional_host_permissions: ['http://*/*', 'https://*/*'],
+      commands: {
+        'toggle-dimmer': {
+          suggested_key: { default: 'Alt+Shift+D' },
+          description: 'Toggle Dimmer on or off',
+        },
+        'copy-clean-link': {
+          suggested_key: { default: 'Alt+Shift+C' },
+          description: 'Copy a cleaned link for the current tab',
+        },
+      },
       background: { service_worker: 'background.js' },
       options_ui: { open_in_tab: true, page: 'options.html' },
     });
@@ -71,6 +82,7 @@ test.describe('Production bundle (optional host permissions, ungranted)', () => 
       'nativeMessaging',
       'declarativeNetRequestFeedback',
       'scripting.debugger',
+      'offscreen',
     ]) {
       expect(manifest.permissions as string[]).not.toContain(forbidden);
     }
@@ -123,11 +135,58 @@ test.describe('Production bundle (optional host permissions, ungranted)', () => 
     expect(await page.locator('.module-card').count()).toBe(5);
     await expect(page.locator('[data-permission-grant]')).toHaveText('Grant site access');
     await expect(page.locator('[data-permission-revoke]')).toHaveCount(0);
+
+    // Native privacy controls stay ungranted and inert until explicitly requested.
+    const privacyCard = page.locator('[data-native-privacy]');
+    await expect(privacyCard.locator('h3')).toHaveText('Native Chrome controls (optional)');
+    await expect(privacyCard.locator('[data-privacy-status]')).toHaveText('Not granted');
+    await expect(privacyCard.locator('[data-privacy-status]')).toHaveAttribute(
+      'data-privacy-status',
+      'missing',
+    );
+    await expect(privacyCard.locator('[data-privacy-grant]')).toHaveText('Grant privacy controls');
+    await expect(privacyCard.locator('[data-privacy-revoke]')).toHaveCount(0);
+    await expect(privacyCard.locator('input[type="checkbox"]')).toHaveCount(0);
+    await expect(privacyCard).toContainText('never on install');
+    expect(
+      await app.control.evaluate(() =>
+        (
+          chrome as unknown as {
+            permissions: { contains: (details: { permissions: string[] }) => Promise<boolean> };
+          }
+        ).permissions.contains({ permissions: ['privacy'] }),
+      ),
+    ).toBe(false);
+
     await expect(page.locator('.colophon span').nth(1)).toHaveText(
-      'Observer Guard · Build 2026.12 / v0.1.2 · MIT',
+      'Observer Guard · Build 2026.12 / v0.2.0 · MIT',
     );
     await expect(page.locator('.site-footer-row')).toContainText(
-      'Local only · No telemetry · Build 2026.12 / v0.1.2',
+      'Local only · No telemetry · Build 2026.12 / v0.2.0',
+    );
+
+    const commands = await app.control.evaluate(() =>
+      (
+        chrome as unknown as {
+          commands: {
+            getAll: () => Promise<
+              Array<{ name?: string; description?: string; shortcut?: string }>
+            >;
+          };
+        }
+      ).commands.getAll(),
+    );
+    expect(commands).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          name: 'toggle-dimmer',
+          description: 'Toggle Dimmer on or off',
+        }),
+        expect.objectContaining({
+          name: 'copy-clean-link',
+          description: 'Copy a cleaned link for the current tab',
+        }),
+      ]),
     );
 
     expect(await app.sync()).toEqual({ ok: true, hasAccess: false });
@@ -185,7 +244,7 @@ test.describe('Production bundle (optional host permissions, ungranted)', () => 
       'Open a website to read Field Notes for that page.',
     );
     await expect(popup.locator('.og-footer')).toHaveText(
-      'LOCAL ONLY · NO TELEMETRY · BUILD 2026.12 / v0.1.2',
+      'LOCAL ONLY · NO TELEMETRY · BUILD 2026.12 / v0.2.0',
     );
   });
 

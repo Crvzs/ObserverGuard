@@ -297,6 +297,109 @@ body {
   color: var(--blood-400);
 }
 
+/* Native privacy controls card */
+.native-privacy-card {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 15px 15px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-3);
+  background: var(--ink-850);
+}
+
+.native-privacy-card .posture-top {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.native-privacy-card .posture-top h3 {
+  flex: 1 1 auto;
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.32rem;
+  font-weight: 540;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+  color: var(--bone-100);
+}
+
+.native-privacy-card p {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.52;
+  color: var(--bone-300);
+}
+
+.native-privacy-card .fine {
+  font-family: var(--font-data);
+  font-size: 8.5px;
+  letter-spacing: 0.04em;
+  line-height: 1.6;
+  color: var(--bone-500);
+}
+
+.native-privacy-card .posture-top .status-pill {
+  flex: 0 0 auto;
+}
+
+.native-privacy-rows {
+  display: flex;
+  flex-direction: column;
+}
+
+.native-privacy-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 0;
+  border-top: 1px dashed var(--line-faint);
+}
+
+.native-privacy-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.native-privacy-name {
+  font-size: 12.8px;
+  font-weight: 560;
+  color: var(--bone-100);
+}
+
+.native-privacy-desc {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--bone-500);
+}
+
+.native-privacy-row .og-toggle {
+  flex: 0 0 auto;
+}
+
+.native-privacy-card .permission-actions {
+  margin-top: 0;
+}
+
+.native-privacy-card .privacy-feedback {
+  min-height: 12px;
+}
+
+.status-pill[data-privacy-status="granted"] {
+  border-color: rgb(111 143 124 / 0.55);
+  color: var(--verdigris-500);
+}
+
+.status-pill[data-privacy-status="missing"] {
+  border-color: rgb(212 106 94 / 0.55);
+  color: var(--blood-400);
+}
+
 /* Modules */
 .module-grid {
   display: grid;
@@ -530,6 +633,16 @@ body {
 
 .allowlist-feedback.is-ok {
   color: var(--verdigris-500);
+}
+
+.custom-params .allowlist-chip {
+  text-transform: none;
+}
+
+.custom-params-empty {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--bone-500);
 }
 
 /* Permissions */
@@ -834,6 +947,61 @@ body {
 
 .limits-card li::marker {
   color: var(--sodium-500);
+}
+
+.backup-card {
+  margin-top: 22px;
+  padding: 15px 17px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-3);
+  background: var(--ink-850);
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.backup-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.backup-copy h3 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.25rem;
+  font-weight: 540;
+  letter-spacing: -0.01em;
+  color: var(--bone-100);
+}
+
+.backup-copy p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--bone-500);
+}
+
+.backup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.backup-import {
+  position: relative;
+  cursor: pointer;
+}
+
+.backup-import:focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.backup-feedback {
+  margin: 0;
+  min-height: 12px;
 }
 
 .colophon {

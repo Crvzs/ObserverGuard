@@ -179,7 +179,7 @@ export async function launchApp(options: LaunchOptions = {}): Promise<App> {
     headless: true,
     viewport: { width: 1280, height: 900 },
     ignoreHTTPSErrors: true,
-    acceptDownloads: false,
+    acceptDownloads: true,
     args: [
       `--disable-extensions-except=${extPath}`,
       `--load-extension=${extPath}`,

@@ -1,6 +1,8 @@
 import { defineUnlistedScript } from 'wxt/utils/define-unlisted-script';
 import { browser } from 'wxt/browser';
 import { emptyLinksDelta, MSG, type LinksDelta } from '../src/core/messages';
+import { loadSettings, onSettingsChanged } from '../src/core/settings';
+import type { Settings } from '../src/core/settings-model';
 import { cleanUrl } from '../src/core/urls';
 
 const CHANNEL = 'observerGuard.links';
@@ -27,15 +29,17 @@ function send(message: unknown): void {
 
 export default defineUnlistedScript(() => {
   const top = isTopFrame();
+  let extraParams: readonly string[] = [];
 
-  // Unwrap top-frame AMP viewer/cache URLs before attaching any DOM observers
-  // or listeners to a document that is immediately being replaced.
+  // Unwrap top-frame AMP viewer/cache and redirect-wrapper URLs before
+  // attaching any DOM observers or listeners to a document that is
+  // immediately being replaced.
   if (top) {
     const startUrl = location.href;
-    const amp = cleanUrl(startUrl, { amp: true });
-    if (amp.ampNormalized && amp.url !== startUrl) {
+    const start = cleanUrl(startUrl, { amp: true, redirects: true });
+    if ((start.ampNormalized || start.redirectUnwrapped) && start.url !== startUrl) {
       try {
-        location.replace(amp.url);
+        location.replace(start.url);
         return;
       } catch {
         // Fall through to regular cleaning if the navigation is refused.
@@ -64,6 +68,7 @@ export default defineUnlistedScript(() => {
     pending.pingsRemoved += partial.pingsRemoved ?? 0;
     pending.urlCleaned += partial.urlCleaned ?? 0;
     pending.ampUnwrapped += partial.ampUnwrapped ?? 0;
+    pending.redirectsUnwrapped += partial.redirectsUnwrapped ?? 0;
     if (partial.params) {
       for (const name of partial.params) {
         if (pending.params.length >= MAX_PENDING_PARAMS) break;
@@ -76,6 +81,20 @@ export default defineUnlistedScript(() => {
   const reportUrlChanged = (url: string): void => {
     if (!top) return;
     send({ type: MSG.urlChanged, url });
+  };
+
+  let configAnnounced = false;
+  const postConfig = (): void => {
+    if (extraParams.length === 0 && !configAnnounced) return;
+    configAnnounced = true;
+    try {
+      window.postMessage(
+        { __observerGuard: CHANNEL, type: 'config', extraParams: [...extraParams] },
+        '*',
+      );
+    } catch {
+      // Document teardown; ignore.
+    }
   };
 
   // --- 1. Clean anchors and remove ping auditing -------------------------
@@ -95,7 +114,7 @@ export default defineUnlistedScript(() => {
     try {
       const resolved = new URL(rawHref, document.baseURI);
       if (resolved.protocol !== 'http:' && resolved.protocol !== 'https:') return;
-      result = cleanUrl(resolved.href, { amp: true });
+      result = cleanUrl(resolved.href, { amp: true, redirects: true, extraParams });
     } catch {
       return;
     }
@@ -105,6 +124,7 @@ export default defineUnlistedScript(() => {
     reportDelta({
       linksCleaned: 1,
       ampUnwrapped: result.ampNormalized ? 1 : 0,
+      redirectsUnwrapped: result.redirectUnwrapped ? 1 : 0,
       params: result.removedParams.map((name) => name.toLowerCase()),
     });
   };
@@ -177,24 +197,38 @@ export default defineUnlistedScript(() => {
 
   // --- 2. Top-frame duties: URL cleanup, SPA events ----------------------
 
-  if (top) {
-    const cleanAddress = (): string | null => {
-      const current = location.href;
-      const result = cleanUrl(current);
-      if (!result.changed || result.ampNormalized) return null;
+  let lastSeenUrl = location.href;
+
+  const cleanAddress = (): string | null => {
+    if (!top) return null;
+    const current = location.href;
+    const result = cleanUrl(current, { amp: true, redirects: true, extraParams });
+    if (!result.changed || result.ampNormalized) return null;
+    // history.replaceState only accepts same-origin destinations; a
+    // cross-origin redirect wrapper on a later SPA update is left alone.
+    if (result.redirectUnwrapped) {
       try {
-        history.replaceState(history.state, '', result.url);
-        reportDelta({
-          urlCleaned: 1,
-          params: result.removedParams.map((name) => name.toLowerCase()),
-        });
-        return result.url;
+        if (new URL(result.url).origin !== location.origin) return null;
       } catch {
-        // Some documents disallow history manipulation; leave the address as-is.
         return null;
       }
-    };
+    }
+    try {
+      history.replaceState(history.state, '', result.url);
+      reportDelta({
+        urlCleaned: 1,
+        ampUnwrapped: 0,
+        redirectsUnwrapped: result.redirectUnwrapped ? 1 : 0,
+        params: result.removedParams.map((name) => name.toLowerCase()),
+      });
+      return result.url;
+    } catch {
+      // Some documents disallow history manipulation; leave the address as-is.
+      return null;
+    }
+  };
 
+  if (top) {
     const cleanedOnStart = cleanAddress();
     // Report the cleaned address on pageStart; two isolated scripts share this
     // document, so only a trailing urlChanged survives either arrival order.
@@ -210,7 +244,14 @@ export default defineUnlistedScript(() => {
     window.addEventListener('message', (event) => {
       if (event.source !== window) return;
       const data = event.data as
-        | { __observerGuard?: unknown; type?: unknown; url?: unknown; removedParams?: unknown; ampNormalized?: unknown }
+        | {
+            __observerGuard?: unknown;
+            type?: unknown;
+            url?: unknown;
+            removedParams?: unknown;
+            ampNormalized?: unknown;
+            redirectUnwrapped?: unknown;
+          }
         | null;
       if (!data || data.__observerGuard !== CHANNEL || data.type !== 'spa') return;
       if (typeof data.url !== 'string') return;
@@ -220,10 +261,14 @@ export default defineUnlistedScript(() => {
             .slice(0, MAX_PENDING_PARAMS)
         : [];
       reportUrlChanged(data.url);
-      reportDelta({ urlCleaned: 1, ampUnwrapped: data.ampNormalized === true ? 1 : 0, params });
+      reportDelta({
+        urlCleaned: 1,
+        ampUnwrapped: data.ampNormalized === true ? 1 : 0,
+        redirectsUnwrapped: data.redirectUnwrapped === true ? 1 : 0,
+        params,
+      });
     });
 
-    let lastSeenUrl = location.href;
     window.setInterval(() => {
       if (location.href === lastSeenUrl) return;
       lastSeenUrl = location.href;
@@ -235,6 +280,33 @@ export default defineUnlistedScript(() => {
       send({ type: MSG.pageStart, url: lastSeenUrl });
     });
   }
+
+  // --- 3. Live settings: custom tracking params -------------------------
+
+  let lastCustomKey: string | null = null;
+  const applySettings = (settings: Settings): void => {
+    const next = settings.modules.links.customParams;
+    const key = next.join('\n');
+    const changed = key !== lastCustomKey;
+    lastCustomKey = key;
+    extraParams = next;
+    postConfig();
+    if (!changed) return;
+
+    // Re-clean links and address now that custom params are known (also runs
+    // once on startup so params saved before page load apply immediately).
+    cleanSubtree(document);
+    const cleaned = cleanAddress();
+    if (cleaned !== null) {
+      lastSeenUrl = cleaned;
+      reportUrlChanged(cleaned);
+    }
+  };
+
+  void loadSettings()
+    .then((settings) => applySettings(settings))
+    .catch(() => undefined);
+  onSettingsChanged(applySettings);
 
   window.addEventListener('pagehide', flush, true);
 });

@@ -9,6 +9,7 @@ export interface LinkNotes {
   pingsRemoved: number;
   urlCleaned: number;
   ampUnwrapped: number;
+  redirectsUnwrapped: number;
   params: Record<string, number>;
 }
 
@@ -44,7 +45,8 @@ export function totalTabEvents(notes: Pick<TabNotes, 'canvasReads' | 'links'>): 
     links.linksCleaned +
     links.pingsRemoved +
     links.urlCleaned +
-    links.ampUnwrapped
+    links.ampUnwrapped +
+    (links.redirectsUnwrapped ?? 0)
   );
 }
 
@@ -60,7 +62,14 @@ async function syncBadge(notes: TabNotes): Promise<void> {
 }
 
 function emptyLinkNotes(): LinkNotes {
-  return { linksCleaned: 0, pingsRemoved: 0, urlCleaned: 0, ampUnwrapped: 0, params: {} };
+  return {
+    linksCleaned: 0,
+    pingsRemoved: 0,
+    urlCleaned: 0,
+    ampUnwrapped: 0,
+    redirectsUnwrapped: 0,
+    params: {},
+  };
 }
 
 function freshNotes(sender: NotesSender): TabNotes {
@@ -177,13 +186,17 @@ export function addLinksDelta(sender: NotesSender, delta: Partial<LinksDelta> | 
   const pingsRemoved = clampCount(delta.pingsRemoved);
   const urlCleaned = clampCount(delta.urlCleaned);
   const ampUnwrapped = clampCount(delta.ampUnwrapped);
+  const redirectsUnwrapped = clampCount(delta.redirectsUnwrapped);
   const params = Array.isArray(delta.params)
     ? delta.params
         .filter((name): name is string => typeof name === 'string' && name.length > 0)
         .slice(0, 200)
     : [];
 
-  if (linksCleaned + pingsRemoved + urlCleaned + ampUnwrapped + params.length === 0) {
+  if (
+    linksCleaned + pingsRemoved + urlCleaned + ampUnwrapped + redirectsUnwrapped + params.length ===
+    0
+  ) {
     return Promise.resolve();
   }
 
@@ -195,6 +208,10 @@ export function addLinksDelta(sender: NotesSender, delta: Partial<LinksDelta> | 
     links.pingsRemoved = Math.min(MAX_COUNT, links.pingsRemoved + pingsRemoved);
     links.urlCleaned = Math.min(MAX_COUNT, links.urlCleaned + urlCleaned);
     links.ampUnwrapped = Math.min(MAX_COUNT, links.ampUnwrapped + ampUnwrapped);
+    links.redirectsUnwrapped = Math.min(
+      MAX_COUNT,
+      (links.redirectsUnwrapped ?? 0) + redirectsUnwrapped,
+    );
 
     for (const rawName of params) {
       const name = rawName.slice(0, 48);

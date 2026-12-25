@@ -19,21 +19,43 @@ function sameOriginUrl(raw: string | URL): string | null {
  * Patch history.pushState/replaceState in the page's main world so SPAs
  * cannot put tracking parameters back into the address bar. Cleaned calls
  * notify the isolated companion through postMessage for Field Notes.
+ *
+ * Custom parameter names arrive from the isolated script over the same
+ * channel only when configured (zero messages on normal page loads).
  */
 function installHistoryGuard(): void {
   const proto = History.prototype;
   const post = window.postMessage.bind(window);
+  let extraParams: string[] = [];
+
+  window.addEventListener('message', (event) => {
+    if (event.source !== window) return;
+    const data = event.data as
+      | { __observerGuard?: unknown; type?: unknown; extraParams?: unknown }
+      | null;
+    if (!data || data.__observerGuard !== CHANNEL) return;
+    if (data.type === 'config' && Array.isArray(data.extraParams)) {
+      extraParams = data.extraParams
+        .filter((value): value is string => typeof value === 'string')
+        .slice(0, 100);
+    }
+  });
 
   for (const method of ['pushState', 'replaceState'] as const) {
     patchMethod(proto, method, (original, thisArg, args) => {
       const nextArgs = [...args] as Parameters<History['pushState']>;
       const rawUrl = nextArgs[2];
-      let report: { url: string; removedParams: string[]; ampNormalized: boolean } | null = null;
+      let report: {
+        url: string;
+        removedParams: string[];
+        ampNormalized: boolean;
+        redirectUnwrapped: boolean;
+      } | null = null;
 
       if (rawUrl !== undefined && rawUrl !== null) {
         const absolute = sameOriginUrl(rawUrl);
         if (absolute) {
-          const result = cleanUrl(absolute, { amp: true });
+          const result = cleanUrl(absolute, { amp: true, redirects: true, extraParams });
           if (result.changed) {
             const cleaned = sameOriginUrl(result.url);
             if (cleaned) {
@@ -42,6 +64,7 @@ function installHistoryGuard(): void {
                 url: cleaned,
                 removedParams: result.removedParams.map((name) => name.toLowerCase()),
                 ampNormalized: result.ampNormalized,
+                redirectUnwrapped: result.redirectUnwrapped,
               };
             }
           }

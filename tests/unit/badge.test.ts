@@ -15,6 +15,7 @@ function notesWith(canvasReads: number, links: Partial<TabNotes['links']>): TabN
       pingsRemoved: 0,
       urlCleaned: 0,
       ampUnwrapped: 0,
+      redirectsUnwrapped: 0,
       params: {},
       ...links,
     },
@@ -47,9 +48,10 @@ describe('totalTabEvents', () => {
       pingsRemoved: 5,
       urlCleaned: 6,
       ampUnwrapped: 7,
+      redirectsUnwrapped: 8,
       params: { utm_source: 9, fbclid: 2 },
     });
-    expect(totalTabEvents(notes)).toBe(3 + 4 + 5 + 6 + 7);
+    expect(totalTabEvents(notes)).toBe(3 + 4 + 5 + 6 + 7 + 8);
   });
 
   it('returns zero for a fresh record', () => {

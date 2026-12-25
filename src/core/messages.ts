@@ -11,6 +11,7 @@ export interface LinksDelta {
   pingsRemoved: number;
   urlCleaned: number;
   ampUnwrapped: number;
+  redirectsUnwrapped: number;
   /** Names of removed query parameters (lowercased, repeats allowed). */
   params: string[];
 }
@@ -33,5 +34,12 @@ export type OgMessage =
   | { type: typeof MSG.linksStats; delta: LinksDelta };
 
 export function emptyLinksDelta(): LinksDelta {
-  return { linksCleaned: 0, pingsRemoved: 0, urlCleaned: 0, ampUnwrapped: 0, params: [] };
+  return {
+    linksCleaned: 0,
+    pingsRemoved: 0,
+    urlCleaned: 0,
+    ampUnwrapped: 0,
+    redirectsUnwrapped: 0,
+    params: [],
+  };
 }

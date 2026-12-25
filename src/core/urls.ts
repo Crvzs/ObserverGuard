@@ -1,8 +1,12 @@
-import { isTrackingParam } from '../modules/links/params';
+import { isTrackingParam, normalizeCustomParams } from '../modules/links/params';
 
 export interface CleanUrlOptions {
   /** Unwrap Google AMP viewer / AMP cache URLs. Defaults to true. */
   amp?: boolean;
+  /** Unwrap known redirect wrappers (Facebook, YouTube, Google, etc.). Defaults to true. */
+  redirects?: boolean;
+  /** Extra tracking parameter names (for example user-defined custom params). */
+  extraParams?: readonly string[];
 }
 
 export interface CleanUrlResult {
@@ -10,10 +14,12 @@ export interface CleanUrlResult {
   changed: boolean;
   removedParams: string[];
   ampNormalized: boolean;
+  redirectUnwrapped: boolean;
 }
 
 const GOOGLE_HOST_RE = /^(?:www\.)?google\.(?:com|[a-z]{2}|co\.[a-z]{2}|com\.[a-z]{2})$/;
 const HOST_LIKE_RE = /^[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?(?:[/?#]|$)/i;
+const MAX_UNWRAP_PASSES = 2;
 
 function tryDecodeComponent(value: string): string | null {
   try {
@@ -71,15 +77,71 @@ function unwrapAmp(url: URL): URL | null {
   }
 }
 
+function parseRedirectTarget(raw: string | null): URL | null {
+  if (!raw) return null;
+  const candidate = raw.trim();
+  if (!/^https?:\/\//i.test(candidate)) return null;
+  try {
+    const target = new URL(candidate);
+    if (target.protocol !== 'http:' && target.protocol !== 'https:') return null;
+    if (target.username || target.password) return null;
+    return target;
+  } catch {
+    return null;
+  }
+}
+
 /**
- * Remove known tracking parameters from an HTTP(S) URL. Optionally unwraps
- * Google AMP viewer / AMP cache URLs. Non-HTTP(S) URLs are returned untouched.
+ * Unwrap a known redirect wrapper URL (link shims that hide the destination
+ * in a query parameter). Returns the destination URL, or null when `url` is
+ * not a recognized wrapper or its target is not a safe absolute HTTP(S) URL.
+ */
+export function unwrapRedirect(url: URL): URL | null {
+  if (url.username || url.password) return null;
+  const host = url.hostname.toLowerCase();
+  const path = url.pathname;
+
+  if ((host === 'l.facebook.com' || host === 'lm.facebook.com') && path === '/l.php') {
+    return parseRedirectTarget(url.searchParams.get('u'));
+  }
+  if (host === 'l.instagram.com' && path === '/') {
+    return parseRedirectTarget(url.searchParams.get('u'));
+  }
+  if ((host === 'www.youtube.com' || host === 'youtube.com') && path === '/redirect') {
+    return parseRedirectTarget(url.searchParams.get('q'));
+  }
+  if (GOOGLE_HOST_RE.test(host) && path === '/url') {
+    return parseRedirectTarget(url.searchParams.get('q')) ?? parseRedirectTarget(url.searchParams.get('url'));
+  }
+  if (host === 'out.reddit.com') {
+    return parseRedirectTarget(url.searchParams.get('url'));
+  }
+  if (host.endsWith('.safelinks.protection.outlook.com')) {
+    return parseRedirectTarget(url.searchParams.get('url'));
+  }
+  if (host === 'slack-redir.net' && path === '/link') {
+    return parseRedirectTarget(url.searchParams.get('url'));
+  }
+  return null;
+}
+
+/**
+ * Remove known and custom tracking parameters from an HTTP(S) URL. Optionally
+ * unwraps Google AMP viewer / AMP cache URLs and known redirect wrappers (two
+ * unwrap passes at most, so wrappers can chain). Non-HTTP(S) URLs are returned
+ * untouched.
  *
  * Pure and dependency-free so the popup, content scripts and tests all share
  * the exact same logic.
  */
 export function cleanUrl(raw: string, options: CleanUrlOptions = {}): CleanUrlResult {
-  const unchanged: CleanUrlResult = { url: raw, changed: false, removedParams: [], ampNormalized: false };
+  const unchanged: CleanUrlResult = {
+    url: raw,
+    changed: false,
+    removedParams: [],
+    ampNormalized: false,
+    redirectUnwrapped: false,
+  };
 
   let parsed: URL;
   try {
@@ -91,15 +153,32 @@ export function cleanUrl(raw: string, options: CleanUrlOptions = {}): CleanUrlRe
 
   let working = parsed;
   let ampNormalized = false;
+  let redirectUnwrapped = false;
+  const ampEnabled = options.amp !== false;
+  const redirectsEnabled = options.redirects !== false;
 
-  if (options.amp !== false) {
-    const unwrapped = unwrapAmp(parsed);
-    if (unwrapped) {
-      working = unwrapped;
-      ampNormalized = !sameUrl(parsed, unwrapped);
+  for (let pass = 0; pass < MAX_UNWRAP_PASSES; pass += 1) {
+    let advanced = false;
+    if (ampEnabled) {
+      const unwrapped = unwrapAmp(working);
+      if (unwrapped && !sameUrl(working, unwrapped)) {
+        working = unwrapped;
+        ampNormalized = true;
+        advanced = true;
+      }
     }
+    if (redirectsEnabled) {
+      const unwrapped = unwrapRedirect(working);
+      if (unwrapped && !sameUrl(working, unwrapped)) {
+        working = unwrapped;
+        redirectUnwrapped = true;
+        advanced = true;
+      }
+    }
+    if (!advanced) break;
   }
 
+  const extraSet = new Set<string>(options.extraParams ? normalizeCustomParams(options.extraParams) : []);
   const removedParams: string[] = [];
   const rawQuery = working.search.startsWith('?') ? working.search.slice(1) : '';
   if (rawQuery) {
@@ -108,7 +187,7 @@ export function cleanUrl(raw: string, options: CleanUrlOptions = {}): CleanUrlRe
     for (const segment of segments) {
       const rawKey = segment.split('=', 1)[0] ?? '';
       const key = decodeParamKey(rawKey);
-      if (key && isTrackingParam(key)) {
+      if (key && (isTrackingParam(key) || extraSet.has(key.toLowerCase()))) {
         removedParams.push(key);
       } else {
         kept.push(segment);
@@ -120,14 +199,14 @@ export function cleanUrl(raw: string, options: CleanUrlOptions = {}): CleanUrlRe
     }
   }
 
-  const changed = ampNormalized || removedParams.length > 0;
-  if (!changed) return unchanged;
+  if (!ampNormalized && !redirectUnwrapped && removedParams.length === 0) return unchanged;
 
   return {
     url: working.href,
     changed: working.href !== raw,
     removedParams,
     ampNormalized,
+    redirectUnwrapped,
   };
 }
 

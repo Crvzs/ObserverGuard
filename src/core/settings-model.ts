@@ -1,4 +1,5 @@
 import { normalizeHostList } from './allowlist';
+import { normalizeCustomParams } from '../modules/links/params';
 
 export const SETTINGS_KEY = 'observerGuard.settings';
 export const SETTINGS_SCHEMA_VERSION = 1;
@@ -16,6 +17,10 @@ export const POSTURE_IDS = [
 ] as const;
 export type PostureId = (typeof POSTURE_IDS)[number];
 
+export const NATIVE_PRIVACY_IDS = ['webrtc', 'hyperlinkAuditing', 'adPrivacy'] as const;
+export type NativePrivacyId = (typeof NATIVE_PRIVACY_IDS)[number];
+export type NativePrivacySettings = Record<NativePrivacyId, boolean>;
+
 export const MIN_DIMMER_LEVEL = 5;
 export const MAX_DIMMER_LEVEL = 70;
 export const DEFAULT_DIMMER_LEVEL = 35;
@@ -24,7 +29,7 @@ export interface Settings {
   schemaVersion: typeof SETTINGS_SCHEMA_VERSION;
   modules: {
     canvas: { enabled: boolean };
-    links: { enabled: boolean };
+    links: { enabled: boolean; customParams: string[] };
     https: { enabled: boolean };
     dimmer: { enabled: boolean; level: number };
     signal: { enabled: boolean; gpc: boolean; trimReferrer: boolean };
@@ -33,6 +38,11 @@ export interface Settings {
   allowlist: Record<ModuleId, string[]>;
   /** Manual checklist for Chrome's own privacy settings. Never read from Chrome. */
   posture: Record<PostureId, boolean>;
+  /**
+   * Optional native Chrome privacy controls, applied with the optional
+   * `privacy` permission. Off by default; unaffected by the manual checklist.
+   */
+  nativePrivacy: NativePrivacySettings;
   /** Optional toolbar badge showing the active tab's Field Notes event count. */
   badge: { enabled: boolean };
 }
@@ -42,7 +52,7 @@ export function createDefaultSettings(): Settings {
     schemaVersion: SETTINGS_SCHEMA_VERSION,
     modules: {
       canvas: { enabled: true },
-      links: { enabled: true },
+      links: { enabled: true, customParams: [] },
       https: { enabled: true },
       dimmer: { enabled: false, level: DEFAULT_DIMMER_LEVEL },
       signal: { enabled: true, gpc: true, trimReferrer: true },
@@ -61,6 +71,11 @@ export function createDefaultSettings(): Settings {
       adPrivacy: false,
       clearOnExit: false,
       webrtc: false,
+    },
+    nativePrivacy: {
+      webrtc: false,
+      hyperlinkAuditing: false,
+      adPrivacy: false,
     },
     badge: { enabled: false },
   };
@@ -88,6 +103,8 @@ export function normalizeSettings(input: unknown): Settings {
   const modules = isRecord(input.modules) ? input.modules : {};
   result.modules.canvas.enabled = readEnabled(modules.canvas, result.modules.canvas.enabled);
   result.modules.links.enabled = readEnabled(modules.links, result.modules.links.enabled);
+  const links = isRecord(modules.links) ? modules.links : {};
+  result.modules.links.customParams = normalizeCustomParams(links.customParams);
   result.modules.https.enabled = readEnabled(modules.https, result.modules.https.enabled);
 
   const dimmer = isRecord(modules.dimmer) ? modules.dimmer : {};
@@ -109,6 +126,14 @@ export function normalizeSettings(input: unknown): Settings {
   const posture = isRecord(input.posture) ? input.posture : {};
   for (const id of POSTURE_IDS) {
     if (typeof posture[id] === 'boolean') result.posture[id] = posture[id] as boolean;
+  }
+
+  // Native privacy toggles came in v0.2.0; older or malformed values default off.
+  const nativePrivacy = isRecord(input.nativePrivacy) ? input.nativePrivacy : {};
+  for (const id of NATIVE_PRIVACY_IDS) {
+    if (typeof nativePrivacy[id] === 'boolean') {
+      result.nativePrivacy[id] = nativePrivacy[id] as boolean;
+    }
   }
 
   // v1 settings written before the badge option existed normalize to off.

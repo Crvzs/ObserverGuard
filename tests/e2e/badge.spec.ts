@@ -45,7 +45,8 @@ test.describe('Toolbar badge', () => {
           notes.links.linksCleaned +
           notes.links.pingsRemoved +
           notes.links.urlCleaned +
-          notes.links.ampUnwrapped
+          notes.links.ampUnwrapped +
+          notes.links.redirectsUnwrapped
         );
       })
       .toBe(4);
@@ -115,7 +116,8 @@ test.describe('Toolbar badge', () => {
             notes.links.linksCleaned +
             notes.links.pingsRemoved +
             notes.links.urlCleaned +
-            notes.links.ampUnwrapped,
+            notes.links.ampUnwrapped +
+            notes.links.redirectsUnwrapped,
         };
       })
       .toEqual({ url: `http://localhost:${app.httpPort}/badge-next`, total: 0 });

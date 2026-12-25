@@ -140,3 +140,31 @@ export function isTrackingParam(key: string): boolean {
   if (EXACT_SET.has(lower)) return true;
   return TRACKING_PARAM_PREFIXES.some((prefix) => lower.startsWith(prefix));
 }
+
+/** Custom tracking parameters users add in Clean Links. Kept deliberately conservative. */
+export const MAX_CUSTOM_PARAMS = 100;
+export const MAX_CUSTOM_PARAM_LENGTH = 48;
+export const CUSTOM_PARAM_RE = /^[a-z0-9_.-]{1,48}$/;
+
+/** Trims, lowercases and validates a single custom parameter name. */
+export function normalizeCustomParam(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const value = raw.trim().toLowerCase();
+  if (!CUSTOM_PARAM_RE.test(value)) return null;
+  return value;
+}
+
+/** Accepts any stored value and returns a clean, deduplicated custom parameter list. */
+export function normalizeCustomParams(input: unknown): string[] {
+  if (!Array.isArray(input)) return [];
+  const result: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of input) {
+    const value = normalizeCustomParam(raw);
+    if (!value || seen.has(value)) continue;
+    seen.add(value);
+    result.push(value);
+    if (result.length >= MAX_CUSTOM_PARAMS) break;
+  }
+  return result;
+}

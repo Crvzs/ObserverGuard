@@ -9,6 +9,7 @@ function domHtml(): string {
     <a id="pinged" href="/plain" ping="/audit">pinged</a>
     <a id="amp-viewer" href="https://www.google.com/amp/s/example.com/story/amp?x=1">viewer</a>
     <a id="amp-cache" href="https://example-com.cdn.ampproject.org/c/s/example.com/article?utm_source=amp&id=7">cache</a>
+    <a id="wrapped" href="https://l.facebook.com/l.php?u=https%3A%2F%2Fexample.com%2Fstory%3Futm_source%3Dfb%26id%3D9&h=abc">wrapped</a>
     <a id="hash" href="#section">hash</a>
     <a id="mailto" href="mailto:someone@example.com">mail</a>
   </body>
@@ -37,6 +38,10 @@ test.describe('Clean Links (page scripts + Field Notes)', () => {
     await expect(page.locator('#amp-cache')).toHaveAttribute(
       'href',
       'https://example.com/article?id=7',
+    );
+    await expect(page.locator('#wrapped')).toHaveAttribute(
+      'href',
+      'https://example.com/story?id=9',
     );
     await expect(page.locator('#hash')).toHaveAttribute('href', '#section');
     await expect(page.locator('#mailto')).toHaveAttribute('href', 'mailto:someone@example.com');
@@ -88,11 +93,12 @@ test.describe('Clean Links (page scripts + Field Notes)', () => {
       .toEqual({
         url: `http://localhost:${port}/dom`,
         links: {
-          linksCleaned: 6,
+          linksCleaned: 7,
           pingsRemoved: 1,
           urlCleaned: 0,
           ampUnwrapped: 2,
-          params: { utm_source: 2, fbclid: 1, gclid: 1, utm_medium: 1, utm_term: 1 },
+          redirectsUnwrapped: 1,
+          params: { utm_source: 3, fbclid: 1, gclid: 1, utm_medium: 1, utm_term: 1 },
         },
       });
   });
@@ -175,6 +181,7 @@ test.describe('Clean Links (page scripts + Field Notes)', () => {
           pingsRemoved: 0,
           urlCleaned: 3,
           ampUnwrapped: 0,
+          redirectsUnwrapped: 0,
           params: { utm_source: 1, utm_campaign: 1, fbclid: 1, utm_medium: 1 },
         },
       });
@@ -232,6 +239,108 @@ test.describe('Clean Links (page scripts + Field Notes)', () => {
     await page.goto(searchUrl);
     await expect(page).toHaveURL(searchUrl);
     expect(app.hitsFor('/search?q=observer+guard')[0]?.host).toBe(`www.google.com:${port}`);
+  });
+
+  test('unwraps top-level redirect wrappers and strips destination tracking', async ({ app }) => {
+    const port = app.httpsPort;
+    app.setHtml(
+      '<!doctype html><html><head><meta charset="utf-8"><title>Redirect target</title></head><body><h1>Redirect target</h1></body></html>',
+      'https',
+    );
+    const page = await app.newPage();
+    const target = `https://www.ogtest.test:${port}/redirect-target?utm_source=wrap&id=4`;
+    const wrapper = `https://www.google.com:${port}/url?q=${encodeURIComponent(target)}&sa=D&utm_medium=wrapper`;
+    await page.goto(wrapper).catch(() => undefined);
+    const finalUrl = `https://www.ogtest.test:${port}/redirect-target?id=4`;
+    await expect(page).toHaveURL(finalUrl);
+    await expect(page.locator('h1')).toHaveText('Redirect target');
+    await expect.poll(() => app.hitsFor('/redirect-target?id=4').length).toBe(1);
+    expect(app.hitsFor('/redirect-target?id=4')[0]!.host).toBe(`www.ogtest.test:${port}`);
+    const tabId = await app.currentTabId(page);
+    await expect.poll(async () => (await app.notes(tabId))?.url ?? null).toBe(finalUrl);
+  });
+
+  test('applies custom tracking parameters to links, address and live SPA history', async ({
+    app,
+  }) => {
+    await app.patchSettings((s) => {
+      s.modules.links.customParams = ['ref_code'];
+    });
+    app.setHtml(
+      [
+        '<!doctype html><html><head><meta charset="utf-8"><title>Custom params</title></head><body>',
+        '<a id="custom" href="/custom?ref_code=abc&keep=1">custom</a>',
+        '<a id="live" href="/live?live_param=1&keep=1">live</a>',
+        '</body></html>',
+      ].join(''),
+    );
+    const port = app.httpPort;
+    const page = await app.newPage();
+    await page.goto(`http://localhost:${port}/custom-page?ref_code=top&id=1&keep=2#frag`);
+    const cleanedAddress = `http://localhost:${port}/custom-page?id=1&keep=2#frag`;
+    await expect(page).toHaveURL(cleanedAddress);
+    await expect(page.locator('#custom')).toHaveAttribute(
+      'href',
+      `http://localhost:${port}/custom?keep=1`,
+    );
+    await expect(page.locator('#live')).toHaveAttribute('href', '/live?live_param=1&keep=1');
+
+    const tabId = await app.currentTabId(page);
+    await expect
+      .poll(async () => {
+        const notes = await app.notes(tabId);
+        if (!notes) return null;
+        return { url: notes.url, links: notes.links };
+      })
+      .toEqual({
+        url: cleanedAddress,
+        links: {
+          linksCleaned: 1,
+          pingsRemoved: 0,
+          urlCleaned: 1,
+          ampUnwrapped: 0,
+          redirectsUnwrapped: 0,
+          params: { ref_code: 2 },
+        },
+      });
+
+    // Adding another custom param live sweeps existing anchors and updates the
+    // MAIN-world history guard over the postMessage handshake.
+    await app.patchSettings((s) => {
+      s.modules.links.customParams = ['ref_code', 'live_param'];
+    });
+    await expect(page.locator('#live')).toHaveAttribute(
+      'href',
+      `http://localhost:${port}/live?keep=1`,
+    );
+    await page.waitForTimeout(100);
+    const pushed = await page.evaluate(() => {
+      history.pushState({ step: 1 }, '', '/live-spa?LIVE_PARAM=2&keep=3');
+      return { href: location.href, state: history.state as unknown };
+    });
+    expect(pushed).toEqual({
+      href: `http://localhost:${port}/live-spa?keep=3`,
+      state: { step: 1 },
+    });
+
+    const liveAddress = `http://localhost:${port}/live-spa?keep=3`;
+    await expect
+      .poll(async () => {
+        const notes = await app.notes(tabId);
+        if (!notes) return null;
+        return { url: notes.url, links: notes.links };
+      })
+      .toEqual({
+        url: liveAddress,
+        links: {
+          linksCleaned: 2,
+          pingsRemoved: 0,
+          urlCleaned: 2,
+          ampUnwrapped: 0,
+          redirectsUnwrapped: 0,
+          params: { ref_code: 2, live_param: 2 },
+        },
+      });
   });
 
   test('exempts allowlisted sites from DOM cleanup, address stripping and notes', async ({ app }) => {
@@ -306,6 +415,7 @@ test.describe('Clean Links (page scripts + Field Notes)', () => {
       pingsRemoved: 0,
       urlCleaned: 0,
       ampUnwrapped: 0,
+      redirectsUnwrapped: 0,
       params: {},
     });
   });

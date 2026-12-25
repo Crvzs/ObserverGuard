@@ -5,6 +5,7 @@ import type { DnrRule } from '../modules/dnr';
 import { buildDynamicRules } from '../modules/rules';
 import { applyTabBadge } from './badge';
 import { readTabNotes, totalTabEvents } from './notes';
+import { reconcilePrivacy } from './privacy';
 import {
   REGISTRATION_PREFIX,
   buildRuntimeRegistrations,
@@ -167,6 +168,12 @@ export async function reconcileNow(): Promise<void> {
     await reconcileBadges(settings.badge.enabled, hasAccess);
   } catch (error) {
     console.warn('[Observer Guard] Could not sync toolbar badges.', error);
+  }
+  // Native privacy controls are best-effort and never block DNR/script reconciliation.
+  try {
+    await reconcilePrivacy(settings.nativePrivacy);
+  } catch (error) {
+    console.warn('[Observer Guard] Could not reconcile native privacy controls.', error);
   }
 
   if (errors.length > 0) throw errors[0];

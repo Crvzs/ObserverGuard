@@ -47,11 +47,11 @@ let state: PopupState | null = null;
 let draggingRange = false;
 let pendingNotesRender = false;
 
-function comparableUrl(raw: string): string | null {
+function comparableUrl(raw: string, extraParams: readonly string[]): string | null {
   try {
     const parsed = new URL(raw);
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
-    const result = cleanUrl(parsed.href, { amp: false });
+    const result = cleanUrl(parsed.href, { amp: false, redirects: true, extraParams });
     const cleaned = new URL(result.changed ? result.url : parsed.href);
     return `${cleaned.origin}${cleaned.pathname}${cleaned.search}`;
   } catch {
@@ -59,10 +59,14 @@ function comparableUrl(raw: string): string | null {
   }
 }
 
-function samePageUrl(a: string | null | undefined, b: string | null | undefined): boolean {
+function samePageUrl(
+  a: string | null | undefined,
+  b: string | null | undefined,
+  extraParams: readonly string[],
+): boolean {
   if (!a || !b) return false;
-  const ca = comparableUrl(a);
-  const cb = comparableUrl(b);
+  const ca = comparableUrl(a, extraParams);
+  const cb = comparableUrl(b, extraParams);
   return ca !== null && ca === cb;
 }
 
@@ -83,16 +87,19 @@ async function requestSync(): Promise<SyncResponse | null> {
   }
 }
 
-async function loadNotes(tab: PageInfo): Promise<{ notes: TabNotes | null; match: boolean }> {
+async function loadNotes(
+  tab: PageInfo,
+  extraParams: readonly string[],
+): Promise<{ notes: TabNotes | null; match: boolean }> {
   if (!tab.isWeb || tab.tabId === null) return { notes: null, match: false };
   const notes = await readTabNotes(tab.tabId);
   if (!notes) return { notes: null, match: false };
-  return { notes, match: samePageUrl(notes.url, tab.url) };
+  return { notes, match: samePageUrl(notes.url, tab.url, extraParams) };
 }
 
 async function refreshNotes(): Promise<void> {
   if (!state) return;
-  const result = await loadNotes(state.tab);
+  const result = await loadNotes(state.tab, state.settings.modules.links.customParams);
   state.notes = result.notes;
   state.notesMatch = result.match;
 }
@@ -364,6 +371,10 @@ function renderNotesDrawer(s: PopupState): HTMLElement {
     if (links.pingsRemoved > 0) parts.push(`${links.pingsRemoved} ping attribute${links.pingsRemoved === 1 ? '' : 's'} removed`);
     if (links.urlCleaned > 0) parts.push(`${links.urlCleaned} address update${links.urlCleaned === 1 ? '' : 's'} cleaned`);
     if (links.ampUnwrapped > 0) parts.push(`${links.ampUnwrapped} AMP link${links.ampUnwrapped === 1 ? '' : 's'} unwrapped`);
+    if ((links.redirectsUnwrapped ?? 0) > 0) {
+      const count = links.redirectsUnwrapped;
+      parts.push(`${count} redirect${count === 1 ? '' : 's'} unwrapped`);
+    }
     const paramSummary = formatParamSummary(links.params);
     if (parts.length === 0 && !paramSummary) {
       addNoteGroup(drawer, '02 / Links', 'No link cleanup seen on this page.');
@@ -512,7 +523,13 @@ function renderPopup(s: PopupState): void {
 
   // Copy clean link
   const copySection = el('section', 'og-copy');
-  const cleaned = s.tab.url ? cleanUrl(s.tab.url, { amp: true }) : null;
+  const cleaned = s.tab.url
+    ? cleanUrl(s.tab.url, {
+        amp: true,
+        redirects: true,
+        extraParams: s.settings.modules.links.customParams,
+      })
+    : null;
   const cleanHref = s.tab.isWeb && s.tab.url && cleaned ? (cleaned.changed ? cleaned.url : s.tab.url) : '';
   const copyBtn = el('button', 'og-btn og-btn--accent', 'Copy clean link');
   copyBtn.type = 'button';

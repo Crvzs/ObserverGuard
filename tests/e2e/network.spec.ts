@@ -183,14 +183,18 @@ test.describe('Clean Links (DNR redirect)', () => {
     expect(app.hitsFor('/noquery')).toHaveLength(1);
   });
 
-  test('excludes allowlisted sites from both the redirect rule and the page scripts', async ({ app }) => {
+  test('excludes allowlisted sites from the redirect and ping rules plus the page scripts', async ({
+    app,
+  }) => {
     await app.patchSettings((s) => {
       s.allowlist.links = ['localhost'];
     });
-    const rule = (await app.getRules()).find((r) => r.id === 1001);
-    expect(rule, 'links redirect rule').toBeDefined();
-    expect(rule!.condition.excludedInitiatorDomains).toEqual(['localhost']);
-    expect(rule!.condition.excludedRequestDomains).toEqual(['localhost']);
+    for (const id of [1001, 1002]) {
+      const rule = (await app.getRules()).find((r) => r.id === id);
+      expect(rule, `links rule ${id}`).toBeDefined();
+      expect(rule!.condition.excludedInitiatorDomains).toEqual(['localhost']);
+      expect(rule!.condition.excludedRequestDomains).toEqual(['localhost']);
+    }
 
     const scripts = await app.getScripts();
     // The scripts stay registered but exclude the allowlisted host.
@@ -214,6 +218,64 @@ test.describe('Clean Links (DNR redirect)', () => {
 
     // Anchor cleanup is off on this site too.
     expect(await page.locator('#a').getAttribute('href')).toBe('/x?utm_source=anchor&k=1');
+  });
+
+  test('installs a ping-blocking rule while Links is enabled and removes both rules when disabled', async ({
+    app,
+  }) => {
+    let rules = await app.getRules();
+    const redirect = rules.find((rule) => rule.id === 1001)!;
+    const ping = rules.find((rule) => rule.id === 1002);
+    expect(redirect).toBeDefined();
+    expect(ping, 'links ping rule').toBeDefined();
+    expect(ping!.priority).toBe(10);
+    expect(ping!.action).toEqual({ type: 'block' });
+    expect(ping!.condition.resourceTypes).toEqual(['ping']);
+    expect(ping!.condition.urlFilter).toBeUndefined();
+    expect(ping!.condition.regexFilter).toBeUndefined();
+
+    await app.patchSettings((s) => {
+      s.allowlist.links = ['example.com', '127.0.0.1'];
+    });
+    rules = await app.getRules();
+    for (const id of [1001, 1002]) {
+      const rule = rules.find((candidate) => candidate.id === id)!;
+      expect(rule.condition.excludedInitiatorDomains).toEqual(['example.com', '127.0.0.1']);
+      expect(rule.condition.excludedRequestDomains).toEqual(['example.com', '127.0.0.1']);
+    }
+
+    await app.patchSettings((s) => {
+      s.modules.links.enabled = false;
+    });
+    rules = await app.getRules();
+    expect(rules.some((rule) => rule.id === 1001 || rule.id === 1002)).toBe(false);
+  });
+
+  test('merges custom tracking parameters into the DNR redirect rule and strips them from https navigations', async ({
+    app,
+  }) => {
+    app.setHtml('<!doctype html><html><body><h1>custom params</h1></body></html>', 'https');
+    await app.patchSettings((s) => {
+      s.modules.links.customParams = ['ref_code', ' Ref_Code ', 'bad param', 'custom.id'];
+    });
+
+    const rule = (await app.getRules()).find((candidate) => candidate.id === 1001)!;
+    const removeParams = rule.action.redirect!.transform!.queryTransform!.removeParams!;
+    expect(removeParams).toContain('ref_code');
+    expect(removeParams).toContain('custom.id');
+    expect(removeParams).not.toContain('bad param');
+    expect(removeParams.filter((name) => name === 'ref_code')).toHaveLength(1);
+    expect(removeParams).toEqual([...removeParams].sort((a, b) => b.length - a.length || a.localeCompare(b)));
+
+    const page = await app.newPage();
+    app.clearHits();
+    await page.goto(
+      `https://localhost:${app.httpsPort}/custom?ref_code=abc&custom.id=9&id=7&keep=1&utm_source=news`,
+    );
+    await expect(page).toHaveURL(`https://localhost:${app.httpsPort}/custom?id=7&keep=1`);
+    const hits = app.hitsFor('/custom');
+    expect(hits).toHaveLength(1);
+    expect(hits[0]!.path).toBe('/custom?id=7&keep=1');
   });
 });
 
@@ -339,6 +401,7 @@ test.describe('Reconciliation', () => {
 
     const rules = await app.getRules();
     expect(rules.find((rule) => rule.id === 1001)!.condition.excludedRequestDomains).toEqual(['localhost']);
+    expect(rules.find((rule) => rule.id === 1002)!.condition.excludedRequestDomains).toEqual(['localhost']);
     expect(rules.find((rule) => rule.id === 2001)!.condition.excludedRequestDomains).toEqual([
       '[::1]',
       '192.168.1.10',

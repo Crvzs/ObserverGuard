@@ -9,7 +9,13 @@ import {
   buildHttpsRules,
 } from '../../src/modules/https/rules';
 import { TRACKING_PARAMS } from '../../src/modules/links/params';
-import { LINKS_REDIRECT_PRIORITY, LINKS_RULE_ID, buildLinksRules } from '../../src/modules/links/rules';
+import {
+  LINKS_PING_PRIORITY,
+  LINKS_PING_RULE_ID,
+  LINKS_REDIRECT_PRIORITY,
+  LINKS_RULE_ID,
+  buildLinksRules,
+} from '../../src/modules/links/rules';
 import { buildDynamicRules } from '../../src/modules/rules';
 import {
   SIGNAL_GPC_RULE_ID,
@@ -27,30 +33,42 @@ function settingsWith(mutate: (settings: Settings) => void): Settings {
 }
 
 describe('Links DNR rules', () => {
-  it('emits one https-only redirect rule that removes every exact tracking key', () => {
+  it('emits an https-only redirect rule that removes every exact tracking key', () => {
     const rules = buildLinksRules(createDefaultSettings());
-    expect(rules).toHaveLength(1);
-    const [rule] = rules;
+    expect(rules).toHaveLength(2);
+    const rule = rules.find((candidate) => candidate.id === LINKS_RULE_ID)!;
     expect(rule).toBeDefined();
-    expect(rule!.id).toBe(LINKS_RULE_ID);
-    expect(rule!.priority).toBe(LINKS_REDIRECT_PRIORITY);
-    expect(rule!.action.type).toBe('redirect');
-    expect(rule!.action.redirect?.transform?.queryTransform?.removeParams).toBeDefined();
-    const removeParams = rule!.action.redirect!.transform!.queryTransform!.removeParams!;
+    expect(rule.id).toBe(LINKS_RULE_ID);
+    expect(rule.priority).toBe(LINKS_REDIRECT_PRIORITY);
+    expect(rule.action.type).toBe('redirect');
+    expect(rule.action.redirect?.transform?.queryTransform?.removeParams).toBeDefined();
+    const removeParams = rule.action.redirect!.transform!.queryTransform!.removeParams!;
     expect(new Set(removeParams)).toEqual(new Set(TRACKING_PARAMS));
     expect(removeParams).toHaveLength(TRACKING_PARAMS.length);
     // Chrome requires lowercase parameter names and prefers longer keys first.
     expect(removeParams.every((name) => name === name.toLowerCase())).toBe(true);
     expect(removeParams).toEqual([...removeParams].sort((a, b) => b.length - a.length || a.localeCompare(b)));
-    expect(rule!.condition.urlFilter).toBe('|https://');
-    expect(rule!.condition.resourceTypes).toEqual(['main_frame', 'sub_frame']);
-    expect(rule!.condition.isUrlFilterCaseSensitive).toBeUndefined();
+    expect(rule.condition.urlFilter).toBe('|https://');
+    expect(rule.condition.resourceTypes).toEqual(['main_frame', 'sub_frame']);
+    expect(rule.condition.isUrlFilterCaseSensitive).toBeUndefined();
     // Guard against regressing into the regexFilter that exceeded Chrome's 2 KB compiled cap.
-    expect(rule!.condition.regexFilter).toBeUndefined();
+    expect(rule.condition.regexFilter).toBeUndefined();
+  });
+
+  it('emits a ping-blocking rule with priority 10 while Links is enabled', () => {
+    const rules = buildLinksRules(createDefaultSettings());
+    const ping = rules.find((candidate) => candidate.id === LINKS_PING_RULE_ID)!;
+    expect(ping).toBeDefined();
+    expect(ping.priority).toBe(LINKS_PING_PRIORITY);
+    expect(ping.action).toEqual({ type: 'block' });
+    expect(ping.condition.resourceTypes).toEqual(['ping']);
+    expect(ping.condition.urlFilter).toBeUndefined();
+    expect(ping.condition.regexFilter).toBeUndefined();
+    expect(rules.map((candidate) => candidate.id)).toEqual([LINKS_RULE_ID, LINKS_PING_RULE_ID]);
   });
 
   it('removes tracking parameters found in the expanded families', () => {
-    const rule = buildLinksRules(createDefaultSettings())[0]!;
+    const rule = buildLinksRules(createDefaultSettings()).find((r) => r.id === LINKS_RULE_ID)!;
     const removeParams = rule.action.redirect!.transform!.queryTransform!.removeParams!;
     for (const key of ['utm_source', 'utm_campaign', 'fbclid', 'gclid', 'msclkid', 'mc_cid', '_hsenc', '_ga', 'mtm_source', 'pk_campaign', 'hsa_acc', 'matomo_cid']) {
       expect(removeParams, key).toContain(key);
@@ -60,14 +78,34 @@ describe('Links DNR rules', () => {
     }
   });
 
-  it('adds allowlist domains as initiator and request exclusions', () => {
+  it('merges, normalizes, dedupes and sorts custom tracking parameters into removeParams', () => {
+    const rule = buildLinksRules(
+      settingsWith((s) => {
+        s.modules.links.customParams = ['  Ref_Code ', 'ref_code', 'bad param', 'utm_source', 'z9', 'a_long_custom'];
+      }),
+    ).find((r) => r.id === LINKS_RULE_ID)!;
+    const removeParams = rule.action.redirect!.transform!.queryTransform!.removeParams!;
+    expect(removeParams).toContain('ref_code');
+    expect(removeParams).toContain('z9');
+    expect(removeParams).toContain('a_long_custom');
+    expect(removeParams).not.toContain('bad param');
+    expect(removeParams.filter((name) => name === 'ref_code')).toHaveLength(1);
+    expect(removeParams.filter((name) => name === 'utm_source')).toHaveLength(1);
+    expect(new Set(removeParams).size).toBe(removeParams.length);
+    expect(new Set(removeParams)).toEqual(new Set([...TRACKING_PARAMS, 'ref_code', 'z9', 'a_long_custom']));
+    expect(removeParams).toEqual([...removeParams].sort((a, b) => b.length - a.length || a.localeCompare(b)));
+  });
+
+  it('adds allowlist domains as initiator and request exclusions on both rules', () => {
     const rules = buildLinksRules(
       settingsWith((s) => {
         s.allowlist.links = ['example.com', '127.0.0.1'];
       }),
     );
-    expect(rules[0]!.condition.excludedInitiatorDomains).toEqual(['example.com', '127.0.0.1']);
-    expect(rules[0]!.condition.excludedRequestDomains).toEqual(['example.com', '127.0.0.1']);
+    for (const rule of rules) {
+      expect(rule.condition.excludedInitiatorDomains).toEqual(['example.com', '127.0.0.1']);
+      expect(rule.condition.excludedRequestDomains).toEqual(['example.com', '127.0.0.1']);
+    }
   });
 
   it('emits nothing when Links is disabled', () => {
@@ -275,12 +313,14 @@ describe('buildDynamicRules', () => {
     expect(new Set(ids).size).toBe(ids.length);
     expect(rules.map((rule) => rule.action.type)).toEqual([
       'redirect',
+      'block',
       ...Array.from({ length: LOCAL_HOST_PATTERNS.length }, () => 'allow'),
       'upgradeScheme',
       'modifyHeaders',
       'modifyHeaders',
     ]);
     expect(rules.some((rule) => rule.id === LINKS_RULE_ID)).toBe(true);
+    expect(rules.some((rule) => rule.id === LINKS_PING_RULE_ID)).toBe(true);
     expect(rules.some((rule) => rule.id === HTTPS_UPGRADE_RULE_ID)).toBe(true);
     expect(rules.some((rule) => rule.id === SIGNAL_GPC_RULE_ID)).toBe(true);
   });
@@ -303,6 +343,7 @@ describe('buildDynamicRules', () => {
     const rules = buildDynamicRules(settings);
     const byId = new Map(rules.map((rule) => [rule.id, rule]));
     expect(byId.get(LINKS_RULE_ID)!.condition.excludedRequestDomains).toEqual(['links-ok.test']);
+    expect(byId.get(LINKS_PING_RULE_ID)!.condition.excludedRequestDomains).toEqual(['links-ok.test']);
     expect(byId.get(HTTPS_UPGRADE_RULE_ID)!.condition.excludedRequestDomains).toEqual(['https-ok.test']);
     expect(byId.get(SIGNAL_GPC_RULE_ID)!.condition.excludedRequestDomains).toEqual(['signal-ok.test']);
     expect(byId.get(SIGNAL_REFERRER_RULE_ID)!.condition.excludedRequestDomains).toEqual(['signal-ok.test']);

@@ -8,9 +8,33 @@ import {
   removeAllowlistHost,
 } from '../../src/core/allowlist';
 import { MSG, type SyncResponse } from '../../src/core/messages';
-import { hasSiteAccess, removeSiteAccess, requestSiteAccess } from '../../src/core/permissions';
-import { loadSettings, onSettingsChanged, updateSettings } from '../../src/core/settings';
-import type { ModuleId, PostureId, Settings } from '../../src/core/settings-model';
+import { reconcilePrivacy } from '../../src/background/privacy';
+import {
+  hasPrivacyAccess,
+  hasSiteAccess,
+  removePrivacyAccess,
+  removeSiteAccess,
+  requestPrivacyAccess,
+  requestSiteAccess,
+} from '../../src/core/permissions';
+import {
+  loadSettings,
+  onSettingsChanged,
+  saveSettings,
+  updateSettings,
+} from '../../src/core/settings';
+import {
+  createDefaultSettings,
+  normalizeSettings,
+  type ModuleId,
+  type PostureId,
+  type Settings,
+} from '../../src/core/settings-model';
+import {
+  MAX_CUSTOM_PARAMS,
+  normalizeCustomParam,
+  normalizeCustomParams,
+} from '../../src/modules/links/params';
 import { MODULE_ORDER, POSTURE_ITEMS, type ModuleMeta } from '../../src/modules/registry';
 import { clear, el } from '../../src/ui/dom';
 import { createToggle } from '../../src/ui/toggle';
@@ -26,11 +50,19 @@ interface Feedback {
 interface OptionsState {
   settings: Settings;
   hasAccess: boolean;
+  hasPrivacy: boolean;
   drafts: Partial<Record<ModuleId, string>>;
   allowFeedback: Partial<Record<ModuleId, Feedback>>;
   permissionFeedback: Feedback | null;
+  privacyFeedback: Feedback | null;
+  customDraft: string;
+  customFeedback: Feedback | null;
+  backupFeedback: Feedback | null;
+  resetPending: boolean;
   postureFeedback: string;
   focusKey: string | null;
+  /** A handler explicitly chose the next focus target; keep it across render. */
+  focusPinned: boolean;
 }
 
 let state: OptionsState | null = null;
@@ -53,13 +85,13 @@ const SECTION_LINKS: { id: string; number: string; label: string }[] = [
   { id: 'about', number: '05', label: 'About' },
 ];
 
-function captureFocus(): void {
+function captureFocus(preserveKey = false): void {
   if (!state) return;
   const active = document.activeElement;
   if (!(active instanceof HTMLElement)) return;
   const key = active.dataset.focus;
   if (!key) return;
-  state.focusKey = key;
+  if (!preserveKey) state.focusKey = key;
   if (active instanceof HTMLInputElement && (active.type === 'text' || active.type === 'search')) {
     try {
       savedSelection = { key, start: active.selectionStart, end: active.selectionEnd };
@@ -70,7 +102,9 @@ function captureFocus(): void {
 }
 
 function setFocusKey(key: string): void {
-  if (state) state.focusKey = key;
+  if (!state) return;
+  state.focusKey = key;
+  state.focusPinned = true;
 }
 
 async function requestSync(): Promise<SyncResponse | null> {
@@ -90,6 +124,12 @@ async function persistOptions(mutator: (draft: Settings) => void): Promise<void>
   } catch (error) {
     console.error('[Observer Guard] Could not save settings.', error);
   }
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
 }
 
 // --- Sections ------------------------------------------------------------
@@ -224,9 +264,165 @@ function renderPosture(s: OptionsState): HTMLElement {
     'posture',
     '01',
     'Chrome already has the locks. Turn them.',
-    "Most of your privacy is decided in Chrome's own settings, not by an extension. Observer Guard cannot flip those switches for you; this is a manual checklist kept in your local storage. Mark items as you go, and remember that the checklist is a note to yourself, never a reading of your browser.",
-    [progress, grid, feedback],
+    "Most of your privacy is decided in Chrome's own settings, not by an extension. The checklist below is a manual note to yourself, never a reading of your browser. If you want Observer Guard to manage a few native Chrome privacy settings for you, grant the optional privacy controls underneath.",
+    [progress, grid, renderNativePrivacyCard(s), feedback],
   );
+}
+
+const NATIVE_PRIVACY_ITEMS: {
+  id: 'webrtc' | 'hyperlinkAuditing' | 'adPrivacy';
+  label: string;
+  description: string;
+}[] = [
+  {
+    id: 'webrtc',
+    label: 'Protect WebRTC IP',
+    description: 'Sets Chrome’s WebRTC IP handling to disable non-proxied UDP.',
+  },
+  {
+    id: 'hyperlinkAuditing',
+    label: 'Disable hyperlink auditing (ping)',
+    description: 'Turns off Chrome’s hyperlink auditing for links with a ping attribute.',
+  },
+  {
+    id: 'adPrivacy',
+    label: 'Turn off Chrome Ad privacy',
+    description: 'Turns off Ad topics, site-suggested ads and ad measurement.',
+  },
+];
+
+function renderNativePrivacyCard(s: OptionsState): HTMLElement {
+  const card = el('article', 'native-privacy-card');
+  card.dataset.nativePrivacy = '';
+
+  const top = el('div', 'posture-top');
+  const pill = el('span', 'status-pill', s.hasPrivacy ? 'Granted' : 'Not granted');
+  pill.dataset.privacyStatus = s.hasPrivacy ? 'granted' : 'missing';
+  top.append(el('h3', '', 'Native Chrome controls (optional)'), pill);
+  card.append(top);
+
+  if (!s.hasPrivacy) {
+    card.append(
+      el(
+        'p',
+        '',
+        'Observer Guard can flip three native Chrome privacy settings for you — WebRTC IP handling, hyperlink auditing and Ad privacy — after you grant the optional privacy permission. Until then it changes nothing in Chrome.',
+      ),
+    );
+    card.append(
+      el(
+        'p',
+        'fine',
+        'Requested only from this button, never on install. Chrome may still lock a setting through policy or another extension; locked settings are left untouched.',
+      ),
+    );
+    const actions = el('div', 'permission-actions');
+    const grant = el('button', 'og-btn og-btn--small og-btn--primary', 'Grant privacy controls');
+    grant.type = 'button';
+    grant.dataset.privacyGrant = '';
+    grant.dataset.focus = 'privacy-grant';
+    grant.addEventListener('click', () => {
+      void handleGrantPrivacy();
+    });
+    actions.append(grant);
+    card.append(actions);
+  } else {
+    card.append(
+      el(
+        'p',
+        '',
+        'These switches change native Chrome settings directly. Turning one off releases Observer Guard’s override so Chrome returns to its normal behavior. Settings locked by policy or another extension are left untouched.',
+      ),
+    );
+    const rows = el('div', 'native-privacy-rows');
+    for (const item of NATIVE_PRIVACY_ITEMS) {
+      const row = el('div', 'native-privacy-row');
+      const copy = el('div', 'native-privacy-copy');
+      copy.append(
+        el('span', 'native-privacy-name', item.label),
+        el('span', 'native-privacy-desc', item.description),
+      );
+      const toggle = createToggle({
+        checked: s.settings.nativePrivacy[item.id],
+        label: item.label,
+        id: `native-privacy-${item.id}`,
+        focusKey: `native-privacy-${item.id}`,
+        onChange: (next) => {
+          setFocusKey(`native-privacy-${item.id}`);
+          void persistOptions((draft) => {
+            draft.nativePrivacy[item.id] = next;
+          });
+        },
+      });
+      row.append(copy, toggle);
+      rows.append(row);
+    }
+    card.append(rows);
+    const actions = el('div', 'permission-actions');
+    const revoke = el('button', 'og-btn og-btn--small og-btn--danger', 'Revoke privacy access');
+    revoke.type = 'button';
+    revoke.dataset.privacyRevoke = '';
+    revoke.dataset.focus = 'privacy-revoke';
+    revoke.addEventListener('click', () => {
+      void handleRevokePrivacy();
+    });
+    actions.append(revoke);
+    card.append(actions);
+  }
+
+  const feedback = s.privacyFeedback;
+  const feedbackEl = el(
+    'p',
+    `permission-feedback privacy-feedback${feedback ? ` is-${feedback.kind}` : ''}`,
+    feedback?.text ?? ' ',
+  );
+  feedbackEl.dataset.privacyFeedback = '';
+  feedbackEl.setAttribute('aria-live', 'polite');
+  card.append(feedbackEl);
+  return card;
+}
+
+async function handleGrantPrivacy(): Promise<void> {
+  if (!state) return;
+  setFocusKey('privacy-grant');
+  const granted = await requestPrivacyAccess();
+  const next = await hasPrivacyAccess();
+  state.hasPrivacy = next;
+  state.privacyFeedback =
+    granted || next
+      ? { text: 'Privacy controls granted. The switches below apply immediately.', kind: 'ok' }
+      : { text: 'Privacy controls were not granted.', kind: 'error' };
+  setFocusKey(next ? 'privacy-revoke' : 'privacy-grant');
+  const response = await requestSync();
+  if (response && state.hasAccess !== response.hasAccess) state.hasAccess = response.hasAccess;
+  render();
+}
+
+async function handleRevokePrivacy(): Promise<void> {
+  if (!state) return;
+  // Release any native overrides we set before dropping the `privacy` permission.
+  try {
+    await reconcilePrivacy(
+      { webrtc: false, hyperlinkAuditing: false, adPrivacy: false },
+      { granted: true },
+    );
+  } catch {
+    // Best-effort; Chrome also clears overrides when the permission is removed.
+  }
+  const removed = await removePrivacyAccess();
+  const next = await hasPrivacyAccess();
+  state.hasPrivacy = next;
+  state.privacyFeedback =
+    !next || removed
+      ? {
+          text: 'Privacy access revoked. Observer Guard released the settings it controlled.',
+          kind: 'ok',
+        }
+      : { text: 'Chrome did not allow removing privacy access.', kind: 'error' };
+  setFocusKey(next ? 'privacy-revoke' : 'privacy-grant');
+  const response = await requestSync();
+  if (response && state.hasAccess !== response.hasAccess) state.hasAccess = response.hasAccess;
+  render();
 }
 
 async function openChromeSettings(url: string): Promise<void> {
@@ -343,6 +539,89 @@ function renderModuleCard(meta: ModuleMeta, s: OptionsState): HTMLElement {
     card.append(sub);
   }
 
+  if (meta.id === 'links') {
+    const custom = el('div', 'allowlist custom-params');
+    custom.dataset.customParams = '';
+    const params = s.settings.modules.links.customParams;
+    const customHead = el('div', 'allowlist-head');
+    customHead.append(
+      el('span', 'mono', 'Extra tracking params'),
+      el('span', 'mono', `${params.length} / ${MAX_CUSTOM_PARAMS}`),
+    );
+    custom.append(customHead);
+
+    if (params.length === 0) {
+      custom.append(
+        el(
+          'p',
+          'custom-params-empty',
+          'No custom parameters — built-in tracking params are still stripped.',
+        ),
+      );
+    } else {
+      const chips = el('div', 'allowlist-chips');
+      for (const param of params) {
+        const chip = el('span', 'allowlist-chip');
+        chip.dataset.customParam = param;
+        chip.append(el('span', '', param));
+        const remove = el('button', '', '×');
+        remove.type = 'button';
+        remove.setAttribute('aria-label', `Remove ${param} from custom tracking parameters`);
+        remove.addEventListener('click', () => {
+          if (!state) return;
+          setFocusKey('custom-param');
+          const target = param;
+          void persistOptions((draft) => {
+            draft.modules.links.customParams = draft.modules.links.customParams.filter(
+              (value) => value !== target,
+            );
+          });
+        });
+        chip.append(remove);
+        chips.append(chip);
+      }
+      custom.append(chips);
+    }
+
+    const customForm = el('form', 'allowlist-form');
+    customForm.noValidate = true;
+    customForm.dataset.customParamsForm = '';
+    const customInput = document.createElement('input');
+    customInput.type = 'text';
+    customInput.id = 'custom-param';
+    customInput.name = 'param';
+    customInput.placeholder = 'e.g. ref_code';
+    customInput.autocomplete = 'off';
+    customInput.spellcheck = false;
+    customInput.setAttribute('aria-label', 'Add a custom tracking parameter');
+    customInput.dataset.focus = 'custom-param';
+    customInput.value = s.customDraft;
+    customInput.addEventListener('input', () => {
+      if (!state) return;
+      state.customDraft = customInput.value;
+      setFocusKey('custom-param');
+    });
+    const customSubmit = el('button', 'og-btn og-btn--small', 'Add param');
+    customSubmit.type = 'submit';
+    customForm.append(customInput, customSubmit);
+    customForm.addEventListener('submit', (event) => {
+      event.preventDefault();
+      void submitCustomParam(customInput.value);
+    });
+    custom.append(customForm);
+
+    const customFeedback = s.customFeedback;
+    const customFeedbackEl = el(
+      'p',
+      `allowlist-feedback${customFeedback ? ` is-${customFeedback.kind}` : ''}`,
+      customFeedback?.text ?? ' ',
+    );
+    customFeedbackEl.dataset.customFeedback = '';
+    customFeedbackEl.setAttribute('aria-live', 'polite');
+    custom.append(customFeedbackEl);
+    card.append(custom);
+  }
+
   // Per-module site allowlist
   const allow = el('div', 'allowlist');
   const rules = s.settings.allowlist[meta.id] ?? [];
@@ -394,7 +673,7 @@ function renderModuleCard(meta: ModuleMeta, s: OptionsState): HTMLElement {
   input.addEventListener('input', () => {
     if (!state) return;
     state.drafts[meta.id] = input.value;
-    state.focusKey = `allow-${meta.id}`;
+    setFocusKey(`allow-${meta.id}`);
   });
   const submit = el('button', 'og-btn og-btn--small', 'Exempt site');
   submit.type = 'submit';
@@ -444,6 +723,57 @@ async function submitAllowlist(module: ModuleId, raw: string): Promise<void> {
   } catch (error) {
     console.error('[Observer Guard] Could not save allowlist.', error);
     state.allowFeedback[module] = { text: 'Could not save that site.', kind: 'error' };
+  }
+  render();
+}
+
+async function submitCustomParam(raw: string): Promise<void> {
+  if (!state) return;
+  setFocusKey('custom-param');
+  if (raw.trim().length === 0) {
+    state.customFeedback = { text: 'Enter a parameter name like ref_code.', kind: 'error' };
+    render();
+    return;
+  }
+  const param = normalizeCustomParam(raw);
+  if (!param) {
+    state.customFeedback = {
+      text: 'Use 1–48 letters, numbers, dots, underscores or hyphens.',
+      kind: 'error',
+    };
+    render();
+    return;
+  }
+  if (state.settings.modules.links.customParams.includes(param)) {
+    state.customFeedback = { text: `${param} is already in the list.`, kind: 'error' };
+    render();
+    return;
+  }
+  if (state.settings.modules.links.customParams.length >= MAX_CUSTOM_PARAMS) {
+    state.customFeedback = {
+      text: `You can add up to ${MAX_CUSTOM_PARAMS} custom parameters.`,
+      kind: 'error',
+    };
+    render();
+    return;
+  }
+  try {
+    const next = await updateSettings((draft) => {
+      draft.modules.links.customParams = normalizeCustomParams([
+        ...draft.modules.links.customParams,
+        param,
+      ]);
+    });
+    state.settings = next;
+    state.customDraft = '';
+    state.customFeedback = {
+      text: `Cleaning “${param}” from links and addresses.`,
+      kind: 'ok',
+    };
+    setFocusKey('custom-param');
+  } catch (error) {
+    console.error('[Observer Guard] Could not save custom parameter.', error);
+    state.customFeedback = { text: 'Could not save that parameter.', kind: 'error' };
   }
   render();
 }
@@ -543,7 +873,12 @@ function renderPermissions(s: OptionsState): HTMLElement {
     ['scripting', 'Registers page scripts only for the modules you leave on.'],
     ['declarativeNetRequest', 'Applies the link, HTTPS and Signal rules you enable.'],
     ['activeTab', 'Lets the popup read and clean the current tab when you open it.'],
+    ['contextMenus', 'Adds the right-click “Copy clean link” action on links.'],
     ['optional · http://*/* · https://*/*', 'Requested only when you press Grant site access.'],
+    [
+      'optional · privacy',
+      'Requested only when you press Grant privacy controls; manages selected native Chrome privacy settings.',
+    ],
   ];
   for (const [key, description] of permissions) {
     const row = el('div');
@@ -575,7 +910,7 @@ function renderFieldNotes(s: OptionsState): HTMLElement {
   const items: [string, string][] = [
     [
       'Counted per tab:',
-      'canvas readbacks noised, links cleaned, ping attributes removed, address updates cleaned, AMP links unwrapped, and the names of tracking parameters stripped.',
+      'canvas readbacks noised, links cleaned, ping attributes removed, address updates cleaned, AMP links and redirect wrappers unwrapped, and the names of tracking parameters stripped.',
     ],
     [
       'Top frame only:',
@@ -608,7 +943,7 @@ function renderFieldNotes(s: OptionsState): HTMLElement {
   example.append(exHead);
   const lines: [string, string, string][] = [
     ['01 / Canvas', '12 canvas readbacks noised', 'val'],
-    ['02 / Links', '3 links cleaned · utm_source ×2, fbclid', 'val'],
+    ['02 / Links', '3 links cleaned · 1 redirect unwrapped · utm_source ×2, fbclid', 'val'],
     ['03 / HTTPS', 'Upgrading http pages to https', 'acc'],
     ['04 / Dimmer', 'Off', 'dim'],
     ['05 / Signal', 'Sec-GPC sent · third-party Referer removed', 'acc'],
@@ -653,7 +988,165 @@ function renderFieldNotes(s: OptionsState): HTMLElement {
   );
 }
 
-function renderAbout(): HTMLElement {
+function handleExportSettings(): void {
+  if (!state) return;
+  setFocusKey('backup-export');
+  try {
+    const blob = new Blob([JSON.stringify(state.settings, null, 2)], {
+      type: 'application/json',
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'observer-guard-settings.json';
+    document.body.append(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    state.backupFeedback = { text: 'Exported observer-guard-settings.json.', kind: 'ok' };
+  } catch (error) {
+    console.error('[Observer Guard] Could not export settings.', error);
+    state.backupFeedback = { text: 'Could not export settings.', kind: 'error' };
+  }
+  render();
+}
+
+async function handleImportFile(file: File): Promise<void> {
+  if (!state) return;
+  setFocusKey('backup-import');
+  state.resetPending = false;
+  let parsed: unknown;
+  try {
+    const text = await file.text();
+    parsed = JSON.parse(text);
+  } catch {
+    state.backupFeedback = {
+      text: 'That file is not valid JSON. Nothing was imported.',
+      kind: 'error',
+    };
+    render();
+    return;
+  }
+  if (!isPlainObject(parsed)) {
+    state.backupFeedback = {
+      text: 'Settings must be a JSON object. Nothing was imported.',
+      kind: 'error',
+    };
+    render();
+    return;
+  }
+  try {
+    const saved = await saveSettings(normalizeSettings(parsed));
+    state.settings = saved;
+    state.drafts = {};
+    state.allowFeedback = {};
+    state.customDraft = '';
+    state.customFeedback = null;
+    state.backupFeedback = { text: 'Imported settings from JSON.', kind: 'ok' };
+    await requestSync();
+  } catch (error) {
+    console.error('[Observer Guard] Could not import settings.', error);
+    state.backupFeedback = { text: 'Could not import those settings.', kind: 'error' };
+  }
+  render();
+}
+
+async function handleResetSettings(): Promise<void> {
+  if (!state) return;
+  if (!state.resetPending) {
+    state.resetPending = true;
+    state.backupFeedback = {
+      text: 'Press “Confirm reset” to restore every default setting.',
+      kind: 'ok',
+    };
+    setFocusKey('backup-reset');
+    render();
+    return;
+  }
+  state.resetPending = false;
+  try {
+    const saved = await saveSettings(createDefaultSettings());
+    state.settings = saved;
+    state.drafts = {};
+    state.allowFeedback = {};
+    state.customDraft = '';
+    state.customFeedback = null;
+    state.backupFeedback = { text: 'All settings reset to defaults.', kind: 'ok' };
+    setFocusKey('backup-reset');
+    await requestSync();
+  } catch (error) {
+    console.error('[Observer Guard] Could not reset settings.', error);
+    state.backupFeedback = { text: 'Could not reset settings.', kind: 'error' };
+  }
+  render();
+}
+
+function renderBackupCard(s: OptionsState): HTMLElement {
+  const card = el('div', 'backup-card');
+  card.dataset.backup = '';
+  const copy = el('div', 'backup-copy');
+  copy.append(
+    el('h3', '', 'Backup & restore'),
+    el(
+      'p',
+      '',
+      'Export your settings as a JSON file, import one you kept, or reset everything to defaults. The file is created and read on this device only.',
+    ),
+  );
+
+  const actions = el('div', 'backup-actions');
+  const exportBtn = el('button', 'og-btn og-btn--small', 'Export JSON');
+  exportBtn.type = 'button';
+  exportBtn.dataset.backupExport = '';
+  exportBtn.dataset.focus = 'backup-export';
+  exportBtn.addEventListener('click', () => {
+    handleExportSettings();
+  });
+  actions.append(exportBtn);
+
+  const importLabel = el('label', 'og-btn og-btn--small backup-import');
+  importLabel.append(document.createTextNode('Import JSON'));
+  const fileInput = document.createElement('input');
+  fileInput.type = 'file';
+  fileInput.accept = 'application/json';
+  fileInput.className = 'sr-only';
+  fileInput.dataset.backupImport = '';
+  fileInput.dataset.focus = 'backup-import';
+  fileInput.setAttribute('aria-label', 'Import settings JSON');
+  fileInput.addEventListener('change', () => {
+    const file = fileInput.files?.[0];
+    if (file) void handleImportFile(file);
+  });
+  importLabel.append(fileInput);
+  actions.append(importLabel);
+
+  const resetBtn = el(
+    'button',
+    'og-btn og-btn--small og-btn--danger',
+    s.resetPending ? 'Confirm reset' : 'Reset to defaults',
+  );
+  resetBtn.type = 'button';
+  resetBtn.dataset.backupReset = '';
+  resetBtn.dataset.confirm = s.resetPending ? 'true' : 'false';
+  resetBtn.dataset.focus = 'backup-reset';
+  resetBtn.addEventListener('click', () => {
+    void handleResetSettings();
+  });
+  actions.append(resetBtn);
+
+  const feedback = s.backupFeedback;
+  const feedbackEl = el(
+    'p',
+    `permission-feedback backup-feedback${feedback ? ` is-${feedback.kind}` : ''}`,
+    feedback?.text ?? ' ',
+  );
+  feedbackEl.dataset.backupFeedback = '';
+  feedbackEl.setAttribute('aria-live', 'polite');
+  card.append(copy, actions, feedbackEl);
+  return card;
+}
+
+function renderAbout(s: OptionsState): HTMLElement {
   const grid = el('div', 'about-grid');
   const copy = el('div', 'about-copy');
 
@@ -678,13 +1171,14 @@ function renderAbout(): HTMLElement {
   copy.append(p2);
 
   const limits = el('aside', 'limits-card');
-  limits.append(el('h3', '', 'Honest limits of v0.1.2'));
+  limits.append(el('h3', '', 'Honest limits of v0.2.0'));
   const list = el('ul');
   const limitItems = [
     'Canvas Guard perturbs 2D and OffscreenCanvas readbacks, HTML canvas toDataURL/toBlob, and WebGL/WebGL2 readPixels for UNSIGNED_BYTE RGBA, RGB and LUMINANCE_ALPHA buffers. Other WebGL formats/types are left untouched, and a script running before page load can still observe pixels on screen.',
     'Signal sends Sec-GPC on requests and defines navigator.globalPrivacyControl in pages. Workers receive the header but their navigator object is not patched.',
     'HTTPS Upgrade acts on top-level http navigations only, skips local and private hosts, and cannot match Chrome\'s built-in HTTPS-First. Use the Posture checklist for the stronger native setting.',
-    'Links cleans tracking parameters, ping auditing and AMP viewer URLs. It does not rewrite redirects that hide their destination behind a first-party click tracker, and DNR only removes parameters from https navigations.',
+    'Links cleans tracking parameters, ping auditing, AMP viewer URLs and a fixed list of known redirect wrappers. Unknown click trackers are not unwrapped and DNR only removes parameters from https navigations.',
+    'Native Chrome controls are optional and need the privacy permission. Chrome can lock individual settings via policy or another extension; locked settings are reported only indirectly by having no effect.',
     'Dimmer is a comfort tool for bright pages, not a privacy control. Every module is off on chrome:// pages by Chrome policy.',
     'Field Notes are counts from the top frame only. Network-level modules show status instead of per-tab counters because MV3 offers no honest way to count them without debugger permissions.',
   ];
@@ -707,7 +1201,7 @@ function renderAbout(): HTMLElement {
     '05',
     'A guard, not a gatekeeper.',
     'Observer Guard is part of Observer OS. It does a few boring things carefully, tells you what it did, and otherwise stays out of the way.',
-    [grid, colophon],
+    [grid, renderBackupCard(s), colophon],
   );
 }
 
@@ -717,7 +1211,7 @@ function renderFooter(): HTMLElement {
   const row = el('div', 'site-footer-row');
   row.append(
     el('span', '', `Local only · No telemetry · Build ${__BUILD_STAMP__}`),
-    el('span', '', 'Observer Guard v0.1.2 · Observer OS / Crvzs'),
+    el('span', '', 'Observer Guard v0.2.0 · Observer OS / Crvzs'),
   );
   footer.append(row);
   return footer;
@@ -725,7 +1219,9 @@ function renderFooter(): HTMLElement {
 
 function render(): void {
   if (!state || !app) return;
-  captureFocus();
+  const pinned = state.focusPinned;
+  state.focusPinned = false;
+  captureFocus(pinned);
   clear(app);
   const s = state;
   const page = el('div', 'page');
@@ -737,7 +1233,7 @@ function render(): void {
     renderModules(s),
     renderPermissions(s),
     renderFieldNotes(s),
-    renderAbout(),
+    renderAbout(s),
   );
   page.append(main, renderFooter());
   app.append(page);
@@ -768,15 +1264,26 @@ function render(): void {
 }
 
 async function init(): Promise<void> {
-  const [settings, hasAccess] = await Promise.all([loadSettings(), hasSiteAccess()]);
+  const [settings, hasAccess, hasPrivacy] = await Promise.all([
+    loadSettings(),
+    hasSiteAccess(),
+    hasPrivacyAccess(),
+  ]);
   state = {
     settings,
     hasAccess,
+    hasPrivacy,
     drafts: {},
     allowFeedback: {},
     permissionFeedback: null,
+    privacyFeedback: null,
+    customDraft: '',
+    customFeedback: null,
+    backupFeedback: null,
+    resetPending: false,
     postureFeedback: '',
     focusKey: null,
+    focusPinned: false,
   };
   render();
 
@@ -787,9 +1294,14 @@ async function init(): Promise<void> {
   });
 
   const refreshAccess = (): void => {
-    void hasSiteAccess().then((next) => {
-      if (!state || state.hasAccess === next) return;
-      state.hasAccess = next;
+    void Promise.all([hasSiteAccess(), hasPrivacyAccess()]).then(([nextAccess, nextPrivacy]) => {
+      if (!state) return;
+      if (state.hasAccess === nextAccess && state.hasPrivacy === nextPrivacy) return;
+      state.hasAccess = nextAccess;
+      if (state.hasPrivacy !== nextPrivacy) {
+        state.hasPrivacy = nextPrivacy;
+        setFocusKey(nextPrivacy ? 'privacy-revoke' : 'privacy-grant');
+      }
       render();
     });
   };

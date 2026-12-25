@@ -9,6 +9,11 @@ import {
   normalizeSettings,
   setModuleEnabled,
 } from '../../src/core/settings-model';
+import {
+  MAX_CUSTOM_PARAMS,
+  normalizeCustomParam,
+  normalizeCustomParams,
+} from '../../src/modules/links/params';
 
 describe('settings model', () => {
   it('creates privacy-protective defaults, with Dimmer off', () => {
@@ -17,7 +22,7 @@ describe('settings model', () => {
       schemaVersion: SETTINGS_SCHEMA_VERSION,
       modules: {
         canvas: { enabled: true },
-        links: { enabled: true },
+        links: { enabled: true, customParams: [] },
         https: { enabled: true },
         dimmer: { enabled: false, level: DEFAULT_DIMMER_LEVEL },
         signal: { enabled: true, gpc: true, trimReferrer: true },
@@ -31,6 +36,7 @@ describe('settings model', () => {
         clearOnExit: false,
         webrtc: false,
       },
+      nativePrivacy: { webrtc: false, hyperlinkAuditing: false, adPrivacy: false },
     });
   });
 
@@ -123,9 +129,73 @@ describe('settings model', () => {
   it('normalizes v1 settings without a badge field to the off default', () => {
     const v1 = createDefaultSettings() as unknown as Record<string, unknown>;
     delete v1.badge;
+    delete v1.nativePrivacy;
+    const modules = v1.modules as Record<string, Record<string, unknown>>;
+    delete modules.links!.customParams;
     const normalized = normalizeSettings(v1);
     expect(normalized.badge).toEqual({ enabled: false });
+    expect(normalized.nativePrivacy).toEqual({
+      webrtc: false,
+      hyperlinkAuditing: false,
+      adPrivacy: false,
+    });
+    expect(normalized.modules.links).toEqual({ enabled: true, customParams: [] });
     expect(normalized.modules.canvas.enabled).toBe(true);
+  });
+
+  it('normalizes native privacy toggles safely', () => {
+    expect(createDefaultSettings().nativePrivacy).toEqual({
+      webrtc: false,
+      hyperlinkAuditing: false,
+      adPrivacy: false,
+    });
+    expect(normalizeSettings({}).nativePrivacy).toEqual({
+      webrtc: false,
+      hyperlinkAuditing: false,
+      adPrivacy: false,
+    });
+    expect(
+      normalizeSettings({
+        nativePrivacy: { webrtc: true, hyperlinkAuditing: 'yes', adPrivacy: true, extra: true },
+      }).nativePrivacy,
+    ).toEqual({ webrtc: true, hyperlinkAuditing: false, adPrivacy: true });
+    expect(normalizeSettings({ nativePrivacy: 'on' }).nativePrivacy).toEqual({
+      webrtc: false,
+      hyperlinkAuditing: false,
+      adPrivacy: false,
+    });
+    expect(normalizeSettings({ nativePrivacy: null }).nativePrivacy).toEqual({
+      webrtc: false,
+      hyperlinkAuditing: false,
+      adPrivacy: false,
+    });
+  });
+
+  it('normalizes custom tracking parameters: trim, lowercase, validate, dedupe and cap', () => {
+    const normalized = normalizeSettings({
+      modules: {
+        links: {
+          enabled: false,
+          customParams: ['  Ref_Code ', 'ref_code', 'bad param', 7, 'a.b-c_d', 'x'.repeat(49), ''],
+        },
+      },
+    });
+    expect(normalized.modules.links).toEqual({
+      enabled: false,
+      customParams: ['ref_code', 'a.b-c_d'],
+    });
+
+    expect(normalizeCustomParam('  Foo-Bar_2.0  ')).toBe('foo-bar_2.0');
+    expect(normalizeCustomParam('')).toBeNull();
+    expect(normalizeCustomParam('two words')).toBeNull();
+    expect(normalizeCustomParam('x'.repeat(49))).toBeNull();
+    expect(normalizeCustomParam(42)).toBeNull();
+    expect(normalizeCustomParams('not-an-array')).toEqual([]);
+
+    const many = Array.from({ length: 150 }, (_, index) => `param_${index}`);
+    const capped = normalizeCustomParams(many);
+    expect(capped).toHaveLength(MAX_CUSTOM_PARAMS);
+    expect(new Set(capped).size).toBe(MAX_CUSTOM_PARAMS);
   });
 
   it('does not mutate the input and returns fresh nested objects', () => {

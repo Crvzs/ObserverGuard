@@ -314,6 +314,26 @@ test.describe('Page-world hardening', () => {
     await expect.poll(async () => (await app.notes(tabId))?.canvasReads ?? 0).toBe(200);
   });
 
+  test('posts zero observerGuard.links messages on normal page load with default settings', async ({
+    app,
+  }) => {
+    const page = await app.newPage();
+    await page.addInitScript(() => {
+      const seen: unknown[] = [];
+      (window as unknown as { __ogLinkMessages: unknown[] }).__ogLinkMessages = seen;
+      window.addEventListener('message', (event) => {
+        const data = event.data as { __observerGuard?: unknown } | null;
+        if (data && data.__observerGuard === 'observerGuard.links') seen.push(data);
+      });
+    });
+    await page.goto(`http://localhost:${app.httpPort}/quiet-load`);
+    await page.waitForTimeout(300);
+    const messages = await page.evaluate(
+      () => (window as unknown as { __ogLinkMessages: unknown[] }).__ogLinkMessages,
+    );
+    expect(messages).toEqual([]);
+  });
+
   // Playwright's Chromium runs with the back/forward cache disabled, so this
   // covers the reload path; the bfcache path is handled by a pageshow listener.
   test('keeps counting Field Notes after navigating back', async ({ app }) => {
