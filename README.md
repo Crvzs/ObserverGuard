@@ -1,6 +1,6 @@
 # Observer Guard
 
-**Observer OS / Guard — build 2026.12 / v0.1.0**
+**Observer OS / Guard — build 2026.12 / v0.1.1**
 
 Observer Guard is a small, stubborn Manifest V3 extension for Chrome that sits between your browser and the tracking economy. It adds noise to canvas readbacks, strips known tracking parameters from links and addresses, nudges plain `http` navigations toward HTTPS, sends Global Privacy Control (with optional third-party Referer trimming), and can dim bright pages at night. Everything runs locally inside the browser: no account, no analytics, no telemetry, no remote code, no runtime network requests.
 
@@ -21,7 +21,7 @@ Observer Guard is a small, stubborn Manifest V3 extension for Chrome that sits b
 
 Defaults: Canvas Guard, Clean Links, HTTPS Upgrade and Signal are on. Dimmer is off. Signal's GPC and Trim Referer sub-toggles are on. Settings live in `chrome.storage.local` only; nothing syncs to an account.
 
-### Deliberately out of scope for v0.1.0
+### Deliberately out of scope for v0.1.1
 
 Link destination preview, Fingerprint+ (audio farbling and broader WebGL spoofing beyond `readPixels`), cookie-banner rejection, link-bypass scripts, video downloading, tracker domain blocklists, clear-on-exit automation, remote rule fetching, telemetry/analytics, and any remote code. Observer Guard is not a content blocker; pair it with the tracker blocker you already trust.
 
@@ -67,14 +67,14 @@ Requirements: Node.js 20+ (built and verified on Node 26.13.1) and npm. For the 
 npm install            # also runs `wxt prepare`
 npm run dev            # WXT dev mode with hot reload
 npm run build          # production bundle -> .output/chrome-mv3
-npm run zip            # store archive -> .output/observer-guard-0.1.0-chrome.zip
+npm run zip            # store archive -> .output/observer-guard-0.1.1-chrome.zip
 npm run icons          # regenerate public/icon/{16,32,48,128}.png from assets/icon.svg
 npm run typecheck      # tsc --noEmit
 npm test               # Vitest unit suite
 npm run test:e2e       # Playwright end-to-end suite
 ```
 
-Build identity is fixed in `wxt.config.ts` (`name: "Observer Guard"`, `short_name: "Observer"`, `version: "0.1.0"`, build stamp `2026.12 / v0.1.0`, `homepage_url: "https://crvzs.xyz"`). The `__BUILD_STAMP__` Vite define feeds the popup and Field Manual footers. `minimum_chrome_version` is `120`.
+Build identity is fixed in `wxt.config.ts` (`name: "Observer Guard"`, `short_name: "Observer"`, `version: "0.1.1"`, build stamp `2026.12 / v0.1.1`, `homepage_url: "https://crvzs.xyz"`). The `__BUILD_STAMP__` Vite define feeds the popup and Field Manual footers. `minimum_chrome_version` is `120`.
 
 ### Architecture
 
@@ -106,7 +106,7 @@ public/
 assets/icon.svg          OG monogram source
 scripts/generate-icons.mjs
 tests/unit/              137 Vitest tests across 8 files
-tests/e2e/               40 Playwright tests across 9 specs + local HTTP(S) fixtures
+tests/e2e/               41 Playwright tests across 9 specs + local HTTP(S) fixtures
 ```
 
 Content scripts are emitted as WXT **unlisted scripts** at the extension root (`canvas-main.js`, `canvas-isolated.js`, `links-main.js`, `links-isolated.js`, `dimmer.js`, `signal-main.js`). The manifest has no static `content_scripts`; `src/background/registrations.ts` registers them manually with `chrome.scripting.registerContentScripts` and `persistAcrossSessions: true`:
@@ -130,7 +130,7 @@ Background reconciliation (`src/background/sync.ts`) is serialized via `schedule
 | ------- | ------ | -------- | ------ | ----- |
 | `1001` | Clean Links | 10 | `redirect` with `queryTransform.removeParams` (105 exact keys) | `urlFilter: "\|https://"`, `main_frame` + `sub_frame`, allowlist excluded as initiator/request domains |
 | `2001` | HTTPS Upgrade | 10 | `upgradeScheme` (`http` → `https`) | `urlFilter: "\|http://"`, `main_frame`, allowlist excluded |
-| `2010`–`2020` | HTTPS Upgrade | 20 | `allow` (one split rule per local/private pattern) | Keeps local/private hosts on `http`; split to stay under Chrome's 2 KB compiled-regex limit |
+| `2010`–`2021` | HTTPS Upgrade | 20 | `allow` (one split rule per local/private pattern) | Keeps local/private hosts on `http`; split to stay under Chrome's 2 KB compiled-regex limit |
 | `3001` | Signal | 100 | `modifyHeaders`: set request header `Sec-GPC: 1` | All supported resource types, allowlist excluded |
 | `3002` | Signal | 100 | `modifyHeaders`: remove request header `referer` | `domainType: "thirdParty"`, allowlist excluded |
 
@@ -141,7 +141,7 @@ Signal's priority 100 sits above the local/private allow rules (20), so GPC and 
 ```sh
 npm run typecheck   # clean
 npm test            # 137 unit tests, 8 files
-npm run test:e2e    # 40 Playwright tests, 9 specs, 1 worker
+npm run test:e2e    # 41 Playwright tests, 9 specs, 1 worker
 ```
 
 - **Unit tests** (`tests/unit/`) cover URL cleaning and AMP unwrapping, allowlist normalization/matching, settings normalization, DNR rule shapes, content-script registrations, popup status logic, badge formatting/event totals and the extracted 2D/WebGL pixel perturbation helpers (RGBA, RGB, LUMINANCE_ALPHA, `dstOffset`, bounds, determinism).
@@ -150,7 +150,7 @@ npm run test:e2e    # 40 Playwright tests, 9 specs, 1 worker
   - Coverage: Canvas noise/determinism/tainted-canvas errors/OffscreenCanvas/WebGL `readPixels`/allowlists; Clean Links DOM, SPA history, AMP viewer/cache unwrap, allowlists; Dimmer overlay, click-through, live settings, iframes; Signal headers/getter/sub-toggles/allowlists; DNR redirects, HTTPS upgrade/exclusions, rule reconciliation; popup flows (Field Manual shortcut, reload prompt, Field Notes); toolbar badge toggle, updates, clears and persistence; Field Manual persistence, validation, focus/selection retention; production manifest, bundled assets, ungranted UX and zero remote requests from extension pages.
   - `sharp` decodes PNG output to verify noise pixels and bounds.
 
-## Known limitations of v0.1.0
+## Known limitations of v0.1.1
 
 - **Canvas Guard** perturbs 2D and OffscreenCanvas readbacks, HTML canvas `toDataURL`/`toBlob`, and WebGL/WebGL2 `readPixels` for `UNSIGNED_BYTE` RGBA, RGB and LUMINANCE_ALPHA client buffers. Other WebGL formats/types (single-channel/depth, float/half-float, WebGL2 PBO offset reads) are left untouched so GPGPU and WebGL apps keep working, and a script running before page load can still observe pixels on screen. Tainted-canvas `SecurityError` behavior is preserved and failed reads are not counted.
 - **Signal** adds `Sec-GPC: 1` to requests and defines `navigator.globalPrivacyControl` in pages. Workers receive the header but their `navigator` object is not patched. The extension does not attempt to enforce GPC requests legally; it only sends the signal.
@@ -164,7 +164,7 @@ npm run test:e2e    # 40 Playwright tests, 9 specs, 1 worker
 1. `npm run typecheck && npm test && npm run test:e2e && npm run build && npm run zip`.
 2. Verify `.output/chrome-mv3/manifest.json`: MV3, optional host permissions only, permissions `storage`, `scripting`, `declarativeNetRequest`, `activeTab`, no static `content_scripts`, `minimum_chrome_version: "120"`.
 3. Publish [PRIVACY.md](PRIVACY.md) at the public privacy URL (recommended: `https://crvzs.xyz/observer-guard/privacy`) and fill the remaining placeholders in [STORE_LISTING.md](STORE_LISTING.md).
-4. Upload `.output/observer-guard-0.1.0-chrome.zip` with listing copy, permission justifications, screenshots and promo tiles as described in [STORE_LISTING.md](STORE_LISTING.md).
+4. Upload `.output/observer-guard-0.1.1-chrome.zip` with listing copy, permission justifications, screenshots and promo tiles as described in [STORE_LISTING.md](STORE_LISTING.md).
 5. After review, add the Chrome Web Store URL to this README and the Field Manual link if desired.
 
 ## License

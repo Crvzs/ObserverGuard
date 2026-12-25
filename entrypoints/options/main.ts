@@ -677,7 +677,7 @@ function renderAbout(): HTMLElement {
   copy.append(p2);
 
   const limits = el('aside', 'limits-card');
-  limits.append(el('h3', '', 'Honest limits of v0.1.0'));
+  limits.append(el('h3', '', 'Honest limits of v0.1.1'));
   const list = el('ul');
   const limitItems = [
     'Canvas Guard perturbs 2D and OffscreenCanvas readbacks, HTML canvas toDataURL/toBlob, and WebGL/WebGL2 readPixels for UNSIGNED_BYTE RGBA, RGB and LUMINANCE_ALPHA buffers. Other WebGL formats/types are left untouched, and a script running before page load can still observe pixels on screen.',
@@ -716,7 +716,7 @@ function renderFooter(): HTMLElement {
   const row = el('div', 'site-footer-row');
   row.append(
     el('span', '', `Local only · No telemetry · Build ${__BUILD_STAMP__}`),
-    el('span', '', 'Observer Guard v0.1.0 · Observer OS / Crvzs'),
+    el('span', '', 'Observer Guard v0.1.1 · Observer OS / Crvzs'),
   );
   footer.append(row);
   return footer;

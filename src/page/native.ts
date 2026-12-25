@@ -2,11 +2,15 @@
  * MAIN-world helpers that keep page-script patches indistinguishable from the
  * browser's own functions.
  *
- * Every patch is a Proxy around the original native function, so `name`,
- * `length`, the missing `prototype` and constructor behaviour all match the
- * native method. `Function.prototype.toString` is masked so patched functions
- * still print `function name() { [native code] }`. Nothing is written to
- * `window`, so pages cannot detect the extension through globals.
+ * Every patch is a plain non-constructable object-method function rather than a
+ * `Proxy`. Concise object methods natively have no `.prototype`, preserve
+ * `.name`, reject `new fn()`, and match native `Object.setPrototypeOf` /
+ * `Reflect.setPrototypeOf` cyclic-prototype behaviour without triggering
+ * `Proxy` recursion/prototype detectors. `Function.prototype.toString` is
+ * masked with a plain method backed by a WeakMap so patched functions still
+ * print `function name() { [native code] }`. Caught exceptions have their
+ * stacks trimmed at the wrapper boundary so `chrome-extension://` URLs never
+ * leak into `Error.stack`. Nothing is written to `window`.
  *
  * Each MAIN-world entry bundles its own copy of this module; the toString
  * masks chain safely because each one defers to the previous for functions it
@@ -21,6 +25,8 @@ const weakSet = WeakMap.prototype.set;
 const weakHas = WeakMap.prototype.has;
 const defineProperty = Object.defineProperty;
 const getOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+const TypeErrorCtor = TypeError;
+const captureStackTrace = typeof Error.captureStackTrace === 'function' ? Error.captureStackTrace : null;
 
 /** Fake source text for each function this bundle patched. */
 const disguised = new WeakMap<object, string>();
@@ -36,21 +42,46 @@ function disguise(fn: object, source: string): void {
   reflectApply(weakSet, disguised, [fn, source]);
 }
 
+type AnyFn = (...args: never[]) => unknown;
+
+/**
+ * Strips our wrapper frame(s) from thrown Error/DOMException stacks so pages
+ * calling patched APIs with invalid arguments never see `chrome-extension://`
+ * frames.
+ */
+function sanitizeError(error: unknown, boundary: AnyFn | undefined): void {
+  if (!captureStackTrace || !boundary || !error || typeof error !== 'object') return;
+  try {
+    captureStackTrace(error as Error, boundary);
+  } catch {
+    // Frozen or non-Error thrown values pass through untouched.
+  }
+}
+
 let toStringMasked = false;
 
 function maskToString(): void {
   if (toStringMasked) return;
   toStringMasked = true;
   const current = Function.prototype.toString;
-  const masked = new Proxy(current, {
-    apply(target, thisArg, args) {
-      if ((typeof thisArg === 'function' || (typeof thisArg === 'object' && thisArg !== null)) &&
-        reflectApply(weakHas, disguised, [thisArg])) {
-        return reflectApply(weakGet, disguised, [thisArg]) as string;
+  let masked: AnyFn | undefined;
+  const holder = {
+    toString(this: unknown): string {
+      if (
+        (typeof this === 'function' || (typeof this === 'object' && this !== null)) &&
+        reflectApply(weakHas, disguised, [this])
+      ) {
+        return reflectApply(weakGet, disguised, [this]) as string;
       }
-      return reflectApply(target, thisArg, args);
+      try {
+        return reflectApply(current, this, []) as string;
+      } catch (error) {
+        sanitizeError(error, masked);
+        throw error;
+      }
     },
-  });
+  };
+  masked = holder.toString as AnyFn;
   disguise(masked, 'function toString() { [native code] }');
   const descriptor = getOwnPropertyDescriptor(Function.prototype, 'toString');
   defineProperty(Function.prototype, 'toString', {
@@ -61,29 +92,45 @@ function maskToString(): void {
   });
 }
 
-type AnyFn = (...args: never[]) => unknown;
-
 /**
- * Wraps a native function. `handler` receives the original function, the
- * receiver and the arguments, and returns the result the page should see.
+ * Wraps a native function with a plain, non-constructable method that preserves
+ * `name`, `length`, missing `prototype`, and native `Function.prototype.toString`.
  */
-export function nativeProxy<F extends AnyFn>(
+export function wrapNative<F extends AnyFn>(
   original: F,
   handler: (original: F, thisArg: unknown, args: Parameters<F>) => ReturnType<F>,
 ): F {
   maskToString();
   const source = reflectApply(nativeToString, original, []) as string;
-  const proxy = new Proxy(original, {
-    apply(target, thisArg, args) {
-      if (thisArg === PROBE && args[0] === PROBE) return PROBE;
-      return handler(target, thisArg, args as Parameters<F>);
+  const fnName = original.name;
+  let wrapper: AnyFn | undefined;
+  const holder = {
+    [fnName](this: unknown, ...args: unknown[]): unknown {
+      if (this === PROBE && args[0] === PROBE) return PROBE;
+      try {
+        return handler(original, this, args as Parameters<F>);
+      } catch (error) {
+        sanitizeError(error, wrapper);
+        throw error;
+      }
     },
-  });
-  disguise(proxy, source);
-  return proxy;
+  };
+  wrapper = holder[fnName] as AnyFn;
+  try {
+    defineProperty(wrapper, 'length', {
+      value: original.length,
+      writable: false,
+      enumerable: false,
+      configurable: true,
+    });
+  } catch {
+    // Keep default length if the runtime disallows redefining it.
+  }
+  disguise(wrapper, source);
+  return wrapper as F;
 }
 
-/** True when `fn` is a proxy installed by an Observer Guard page script. */
+/** True when `fn` is a wrapper installed by an Observer Guard page script. */
 export function isGuarded(fn: unknown): boolean {
   if (typeof fn !== 'function') return false;
   try {
@@ -93,7 +140,7 @@ export function isGuarded(fn: unknown): boolean {
   }
 }
 
-/** Replaces `target[key]` with a native-looking proxy, keeping the descriptor flags. */
+/** Replaces `target[key]` with a native-looking wrapper, keeping the descriptor flags. */
 export function patchMethod<T extends object, K extends keyof T>(
   target: T,
   key: K,
@@ -102,10 +149,10 @@ export function patchMethod<T extends object, K extends keyof T>(
   const descriptor = getOwnPropertyDescriptor(target, key);
   const original = descriptor?.value as unknown;
   if (typeof original !== 'function') return false;
-  const proxy = nativeProxy(original as AnyFn, handler as never);
+  const wrapper = wrapNative(original as AnyFn, handler as never);
   try {
     defineProperty(target, key, {
-      value: proxy,
+      value: wrapper,
       writable: descriptor?.writable ?? true,
       enumerable: descriptor?.enumerable ?? false,
       configurable: descriptor?.configurable ?? true,
@@ -118,26 +165,41 @@ export function patchMethod<T extends object, K extends keyof T>(
 
 /**
  * Defines a read-only accessor whose getter looks like a native WebIDL getter
- * (`function get name() { [native code] }`).
+ * (`function get name() { [native code] }`) without using a Proxy.
+ *
+ * When `isValidReceiver` is supplied, calling the getter on an invalid receiver
+ * (such as `Navigator.prototype` or `{}`) throws `TypeError: Illegal invocation`,
+ * matching native WebIDL attribute getters.
  */
-export function defineNativeGetter(target: object, key: string, value: () => unknown): boolean {
+export function defineNativeGetter(
+  target: object,
+  key: string,
+  value: () => unknown,
+  isValidReceiver?: (thisArg: unknown) => boolean,
+): boolean {
   maskToString();
+  let getter: AnyFn | undefined;
   const holder = {
-    get [key]() {
-      return value();
+    get [key](): unknown {
+      if ((this as unknown) === PROBE && arguments[0] === PROBE) return PROBE;
+      if (isValidReceiver && !isValidReceiver(this)) {
+        const error = new TypeErrorCtor('Illegal invocation');
+        sanitizeError(error, getter);
+        throw error;
+      }
+      try {
+        return value();
+      } catch (error) {
+        sanitizeError(error, getter);
+        throw error;
+      }
     },
   };
-  const getter = getOwnPropertyDescriptor(holder, key)?.get;
+  getter = getOwnPropertyDescriptor(holder, key)?.get as AnyFn | undefined;
   if (!getter) return false;
-  const proxy = new Proxy(getter, {
-    apply(target, thisArg, args) {
-      if (thisArg === PROBE && args[0] === PROBE) return PROBE;
-      return reflectApply(target, thisArg, args);
-    },
-  });
-  disguise(proxy, `function get ${key}() { [native code] }`);
+  disguise(getter, `function get ${key}() { [native code] }`);
   try {
-    defineProperty(target, key, { get: proxy, set: undefined, enumerable: true, configurable: true });
+    defineProperty(target, key, { get: getter, set: undefined, enumerable: true, configurable: true });
     return true;
   } catch {
     return false;

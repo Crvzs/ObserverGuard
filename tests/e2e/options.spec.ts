@@ -182,19 +182,19 @@ test.describe('Options / Field Manual', () => {
     // Field Notes and About copy.
     await expect(page.locator('.notes-example')).toContainText('12 canvas readbacks noised');
     expect(await page.locator('.notes-points li').count()).toBe(5);
-    await expect(page.locator('.limits-card h3')).toHaveText('Honest limits of v0.1.0');
+    await expect(page.locator('.limits-card h3')).toHaveText('Honest limits of v0.1.1');
     expect(await page.locator('.limits-card li').count()).toBe(6);
     const colophon = await page.evaluate(() =>
       Array.from(document.querySelectorAll('.colophon span')).map((span) => span.textContent),
     );
     expect(colophon[0]).toContain('Typefaces: Fraunces, Archivo and Departure Mono');
-    expect(colophon[1]).toBe('Observer Guard · Build 2026.12 / v0.1.0 · MIT');
+    expect(colophon[1]).toBe('Observer Guard · Build 2026.12 / v0.1.1 · MIT');
     const footerRow = await page.evaluate(() =>
       Array.from(document.querySelectorAll('.site-footer-row span')).map((span) => span.textContent),
     );
     expect(footerRow).toEqual([
-      'Local only · No telemetry · Build 2026.12 / v0.1.0',
-      'Observer Guard v0.1.0 · Observer OS / Crvzs',
+      'Local only · No telemetry · Build 2026.12 / v0.1.1',
+      'Observer Guard v0.1.1 · Observer OS / Crvzs',
     ]);
 
     // All three bundled fonts load locally; no network is needed for them.

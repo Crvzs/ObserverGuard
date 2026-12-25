@@ -49,8 +49,16 @@ function installCanvasGuard(): void {
   const createElement = Document.prototype.createElement;
   const Uint8ArrayCtor = Uint8Array;
   const Uint8ClampedArrayCtor = Uint8ClampedArray;
-  const isByteView = (value: unknown): value is Uint8Array | Uint8ClampedArray =>
-    value instanceof Uint8ArrayCtor || value instanceof Uint8ClampedArrayCtor;
+  const typedArrayTag = Object.getOwnPropertyDescriptor(
+    Object.getPrototypeOf(Uint8ArrayCtor.prototype),
+    Symbol.toStringTag,
+  )?.get;
+  const isByteView = (value: unknown): value is Uint8Array | Uint8ClampedArray => {
+    if (value instanceof Uint8ArrayCtor || value instanceof Uint8ClampedArrayCtor) return true;
+    if (!typedArrayTag || !value || typeof value !== 'object') return false;
+    const tag = reflectApply(typedArrayTag, value, []) as string | undefined;
+    return tag === 'Uint8Array' || tag === 'Uint8ClampedArray';
+  };
   const canvasProto = typeof HTMLCanvasElement !== 'undefined' ? HTMLCanvasElement.prototype : null;
   const ctxProto = typeof CanvasRenderingContext2D !== 'undefined' ? CanvasRenderingContext2D.prototype : null;
   const widthDescriptor = canvasProto ? Object.getOwnPropertyDescriptor(canvasProto, 'width') : undefined;

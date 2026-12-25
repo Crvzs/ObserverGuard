@@ -28,6 +28,21 @@ function send(message: unknown): void {
 export default defineUnlistedScript(() => {
   const top = isTopFrame();
 
+  // Unwrap top-frame AMP viewer/cache URLs before attaching any DOM observers
+  // or listeners to a document that is immediately being replaced.
+  if (top) {
+    const startUrl = location.href;
+    const amp = cleanUrl(startUrl, { amp: true });
+    if (amp.ampNormalized && amp.url !== startUrl) {
+      try {
+        location.replace(amp.url);
+        return;
+      } catch {
+        // Fall through to regular cleaning if the navigation is refused.
+      }
+    }
+  }
+
   let pending: LinksDelta | null = null;
   let flushTimer: number | null = null;
 
@@ -160,20 +175,9 @@ export default defineUnlistedScript(() => {
     initialSweep();
   }
 
-  // --- 2. Top-frame duties: AMP normalization, URL cleanup, SPA events ---
+  // --- 2. Top-frame duties: URL cleanup, SPA events ----------------------
 
   if (top) {
-    const startUrl = location.href;
-    const amp = cleanUrl(startUrl, { amp: true });
-    if (amp.ampNormalized && amp.url !== startUrl) {
-      try {
-        location.replace(amp.url);
-        return;
-      } catch {
-        // Fall through to regular cleaning if the navigation is refused.
-      }
-    }
-
     const cleanAddress = (): string | null => {
       const current = location.href;
       const result = cleanUrl(current);

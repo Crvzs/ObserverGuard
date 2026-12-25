@@ -66,10 +66,34 @@ test.describe('Page-world hardening', () => {
         }
       }
 
+      // Cross-realm Uint8Array passed into the parent window's WebGL context is still perturbed.
+      const parentGlCanvas = document.createElement('canvas');
+      parentGlCanvas.width = 16;
+      parentGlCanvas.height = 16;
+      const parentGl = (parentGlCanvas.getContext('webgl', { preserveDrawingBuffer: true }) ??
+        parentGlCanvas.getContext('webgl2', { preserveDrawingBuffer: true })) as
+        | WebGLRenderingContext
+        | WebGL2RenderingContext
+        | null;
+      let crossRealmWebglChanged = -1;
+      if (parentGl) {
+        parentGl.clearColor(1, 0, 0, 1);
+        parentGl.clear(parentGl.COLOR_BUFFER_BIT);
+        const foreignPixels = new blankWindow.Uint8Array(16 * 16 * 4);
+        parentGl.readPixels(0, 0, 16, 16, parentGl.RGBA, parentGl.UNSIGNED_BYTE, foreignPixels);
+        crossRealmWebglChanged = 0;
+        for (let i = 0; i < foreignPixels.length; i += 4) {
+          if (foreignPixels[i] !== 255 || foreignPixels[i + 1] !== 0 || foreignPixels[i + 2] !== 0) {
+            crossRealmWebglChanged += 1;
+          }
+        }
+      }
+
       return {
         blankChanged,
         borrowedChanged,
         webglChanged,
+        crossRealmWebglChanged,
         gpc: (blank.contentWindow as Window).navigator.globalPrivacyControl,
       };
     });
@@ -78,6 +102,8 @@ test.describe('Page-world hardening', () => {
     expect(result.borrowedChanged).toBeGreaterThan(0);
     expect(result.webglChanged).toBeGreaterThan(0);
     expect(result.webglChanged).toBeLessThanOrEqual(10);
+    expect(result.crossRealmWebglChanged).toBeGreaterThan(0);
+    expect(result.crossRealmWebglChanged).toBeLessThanOrEqual(10);
     expect(result.gpc).toBe(true);
   });
 
@@ -147,6 +173,118 @@ test.describe('Page-world hardening', () => {
     expect(result.gpcGetterName).toBe('get globalPrivacyControl');
     expect(result.toBlobPrototype).toBe(false);
     expect(result.illegalThis).toBe('TypeError');
+  });
+
+  test('passes CreepJS-style non-Proxy prototype, constructor and descriptor checks', async ({ app }) => {
+    const page = await app.newPage();
+    await page.goto(`http://localhost:${app.httpPort}/stealth-proxy-checks`);
+
+    const report = await page.evaluate(() => {
+      const gpcDesc = Object.getOwnPropertyDescriptor(Navigator.prototype, 'globalPrivacyControl');
+      const targets: Array<[string, unknown]> = [
+        ['Function.toString', Function.prototype.toString],
+        ['Canvas2D.getImageData', CanvasRenderingContext2D.prototype.getImageData],
+        ['Canvas.toDataURL', HTMLCanvasElement.prototype.toDataURL],
+        ['Canvas.toBlob', HTMLCanvasElement.prototype.toBlob],
+        ['Offscreen2D.getImageData', OffscreenCanvasRenderingContext2D.prototype.getImageData],
+        ['Offscreen.convertToBlob', OffscreenCanvas.prototype.convertToBlob],
+        ['WebGL.readPixels', WebGLRenderingContext.prototype.readPixels],
+        ['WebGL2.readPixels', WebGL2RenderingContext.prototype.readPixels],
+        ['History.pushState', History.prototype.pushState],
+        ['History.replaceState', History.prototype.replaceState],
+        ['Navigator.gpc.get', gpcDesc?.get],
+      ];
+
+      const failures: string[] = [];
+      for (const [label, fn] of targets) {
+        if (typeof fn !== 'function') {
+          failures.push(`${label}: not a function`);
+          continue;
+        }
+        // 1. Reflect.setPrototypeOf cyclic check (Proxy returns true / recurses).
+        try {
+          if (Reflect.setPrototypeOf(fn, fn) !== false) {
+            failures.push(`${label}: Reflect.setPrototypeOf(fn, fn) did not return false`);
+          }
+        } catch (err) {
+          failures.push(`${label}: Reflect.setPrototypeOf threw ${(err as Error).name}`);
+        }
+        // 2. Object.setPrototypeOf cyclic check must throw TypeError (not RangeError).
+        try {
+          Object.setPrototypeOf(fn, fn);
+          failures.push(`${label}: Object.setPrototypeOf(fn, fn) did not throw`);
+        } catch (err) {
+          if ((err as Error).name !== 'TypeError') {
+            failures.push(`${label}: Object.setPrototypeOf threw ${(err as Error).name}`);
+          }
+        }
+        // 3. __proto__ cyclic assignment must throw TypeError (not RangeError).
+        try {
+          (fn as unknown as { __proto__: unknown }).__proto__ = fn;
+          failures.push(`${label}: __proto__ = fn did not throw`);
+        } catch (err) {
+          if ((err as Error).name !== 'TypeError') {
+            failures.push(`${label}: __proto__ threw ${(err as Error).name}`);
+          }
+        }
+        // 4. Non-constructable & no prototype property.
+        if ('prototype' in fn) failures.push(`${label}: has own/inherited prototype property`);
+        try {
+          Reflect.construct(fn, []);
+          failures.push(`${label}: is constructable`);
+        } catch (err) {
+          if ((err as Error).name !== 'TypeError') {
+            failures.push(`${label}: construct threw ${(err as Error).name}`);
+          }
+        }
+        // 5. Own property names match native functions.
+        const ownNames = Object.getOwnPropertyNames(fn).sort().join(',');
+        if (ownNames !== 'length,name') {
+          failures.push(`${label}: ownNames=${ownNames}`);
+        }
+      }
+
+      // 6. Navigator.prototype.globalPrivacyControl enforces legal receiver.
+      let protoCallError = 'no-throw';
+      try {
+        gpcDesc?.get?.call(Navigator.prototype);
+      } catch (err) {
+        protoCallError = (err as Error).name;
+      }
+
+      // 7. Thrown errors must not leak chrome-extension:// frames in Error.stack.
+      const stackChecks: Array<[string, () => unknown]> = [
+        ['Function.toString', () => Function.prototype.toString.call({})],
+        ['Canvas2D.getImageData', () => CanvasRenderingContext2D.prototype.getImageData.call({}, 0, 0, 1, 1)],
+        ['Canvas.toDataURL', () => HTMLCanvasElement.prototype.toDataURL.call({})],
+        ['History.pushState', () => History.prototype.pushState.call({}, null, '', '/x')],
+        ['Navigator.gpc', () => gpcDesc?.get?.call(Navigator.prototype)],
+      ];
+      const leakedStacks: string[] = [];
+      for (const [label, trigger] of stackChecks) {
+        try {
+          trigger();
+          leakedStacks.push(`${label}: did not throw`);
+        } catch (err) {
+          const stack = String((err as Error)?.stack ?? '');
+          if (stack.includes('chrome-extension://')) {
+            leakedStacks.push(`${label}: ${stack}`);
+          }
+        }
+      }
+
+      return {
+        failures,
+        protoCallError,
+        leakedStacks,
+        gpcValue: navigator.globalPrivacyControl,
+      };
+    });
+
+    expect(report.failures).toEqual([]);
+    expect(report.protoCallError).toBe('TypeError');
+    expect(report.leakedStacks).toEqual([]);
+    expect(report.gpcValue).toBe(true);
   });
 
   test('does not post a window message for every canvas read', async ({ app }) => {

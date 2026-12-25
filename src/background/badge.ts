@@ -29,7 +29,7 @@ export async function applyTabBadge(tabId: number, count: number, enabled: boole
   } catch {
     return;
   }
-  if (!enabled) return;
+  if (!enabled || !text) return;
   try {
     await browser.action.setBadgeBackgroundColor({ tabId, color: BADGE_BACKGROUND_COLOR });
   } catch {

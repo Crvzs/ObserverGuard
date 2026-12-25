@@ -9,11 +9,14 @@ import { defineNativeGetter, getterOf, isGuarded } from '../src/page/native';
  */
 export default defineUnlistedScript(() => {
   if (typeof Navigator !== 'undefined') {
-    if (isGuarded(getterOf(Navigator.prototype, 'globalPrivacyControl'))) return;
-    if (defineNativeGetter(Navigator.prototype, 'globalPrivacyControl', () => true)) return;
+    const NavigatorCtor = Navigator;
+    const isNavigator = (thisArg: unknown): boolean => thisArg instanceof NavigatorCtor;
+    if (isGuarded(getterOf(NavigatorCtor.prototype, 'globalPrivacyControl'))) return;
+    if (defineNativeGetter(NavigatorCtor.prototype, 'globalPrivacyControl', () => true, isNavigator)) return;
   }
   if (typeof navigator !== 'undefined') {
-    if (isGuarded(getterOf(navigator, 'globalPrivacyControl'))) return;
-    defineNativeGetter(navigator, 'globalPrivacyControl', () => true);
+    const nav = navigator;
+    if (isGuarded(getterOf(nav, 'globalPrivacyControl'))) return;
+    defineNativeGetter(nav, 'globalPrivacyControl', () => true, (thisArg) => thisArg === nav);
   }
 });
